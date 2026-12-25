@@ -13,13 +13,10 @@ Expo SDK 58, React Native, TypeScript. Runs in the free **Expo Go** app.
    On a fresh PC run `npm install` here first.
 3. No board needed to try it: **Connect > Demo: drag strip** or **Demo: race track**.
 
-`dev.cmd` needs the PC. To open the app at the track without it, publish it to your Expo account:
+`dev.cmd` needs the PC. The app is also published on Expo (project `@boomersenpai/apex-timer`), so it opens without it:
+sign in to Expo Go with that account and pick Apex. Open it once with internet before you go to the track.
 
-    npx eas-cli@latest login
-    npx eas-cli@latest init
-    npx eas-cli@latest update:configure
-
-once, then `publish.cmd` after every change. Open it in Expo Go once with internet before you go.
+After a change, run `publish.cmd`. On another PC, log in once first: `npx eas-cli@latest login`.
 
 ## At the track
 
