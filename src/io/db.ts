@@ -1,5 +1,6 @@
 // Saved recordings, cars, tracks and settings. An index keeps lists fast: samples are only
 // read when a recording is opened.
+import { BOARD_URL, OLD_BOARD_URL } from './address';
 import { analyze, STANDARD_TESTS } from '../core/drag';
 import { bestLap } from '../core/laps';
 import { pack, title, unpack } from '../core/export';
@@ -14,7 +15,7 @@ export interface Settings {
   tests: string[]; custom: Test[]; trackId: string; layer: Layer; weather: Weather | null; correct: boolean;
 }
 const DEFAULTS: Settings = {
-  units: 'imperial', rollout: true, voice: true, url: 'ws://192.168.4.1:81/', driver: '', carId: 'car1',
+  units: 'imperial', rollout: true, voice: true, url: BOARD_URL, driver: '', carId: 'car1',
   tests: ['60ft', 'eighth', 'quarter', '0-60', '0-100', '60-130', '0-100k', '100-200k', '60-0', '100-0k'], custom: [], trackId: '', layer: 'satellite', weather: null, correct: false,
 };
 
@@ -41,8 +42,11 @@ export function summarize(r: Rec, custom: Test[] = []): Summary {
            bestLap: best, laps: r.kind === 'lap' ? r.laps.length : 0, video: !!r.video, ratio: r.weather?.ratio ?? null };
 }
 
+/** The board moved to a new address; whoever still has the old standard one follows it. */
+const newAddress = (s: Settings): Settings => (s.url === OLD_BOARD_URL ? { ...s, url: BOARD_URL } : s);
+
 class Db {
-  settings: Settings = { ...DEFAULTS, ...json<Partial<Settings>>('settings.json', {}) };
+  settings: Settings = newAddress({ ...DEFAULTS, ...json<Partial<Settings>>('settings.json', {}) });
   cars: Car[] = json('cars.json', [{ id: 'car1', name: 'My car', year: '', power: '', weightKg: 1500, drive: 'RWD', tires: '', mods: '', photo: '' }]);
   tracks: Track[] = json('tracks.json', []);
   index: Summary[] = [];

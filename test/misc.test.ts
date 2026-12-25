@@ -42,6 +42,10 @@ test('chunks split anywhere give the same lines; status lines', () => {
   parseStatus('# cfg fw=apex-1.0.0 gps_hz=18 gnss=gps_only gps=ok', st);
   parseStatus('# stat gps_hz=17 loop_max_us=900', st);
   assert.deepEqual([st.fw, st.gpsHz, st.gnss, st.measuredHz], ['apex-1.0.0', 18, 'gps_only', 17]);
+  parseStatus('# sky seen=4 used=3 top=G13:41*,G12:38* noise=83 agc=5022 jam=8 ant=2', st);
+  assert.deepEqual([st.sky!.seen, st.sky!.used, st.sky!.best], [4, 3, 41]);
+  parseStatus('# sky seen=0 used=0 top=', st);
+  assert.deepEqual([st.sky!.seen, st.sky!.best, st.messages.length], [0, 0, st.messages.filter((m) => !m.startsWith('# sky')).length]);
 });
 
 test('a run survives the wire format', () => {

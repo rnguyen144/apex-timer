@@ -46,14 +46,17 @@ export class GpsParser {
   }
 }
 
-export interface Status { fw: string; gpsHz: number; gnss: string; measuredHz: number; dropKB: number; messages: string[] }
-export const newStatus = (): Status => ({ fw: '', gpsHz: 0, gnss: '', measuredHz: 0, dropKB: 0, messages: [] });
+export interface Status { fw: string; gpsHz: number; gnss: string; measuredHz: number; dropKB: number; messages: string[];
+  /** What the receiver hears: satellites, those it uses, and its strongest signal (dB-Hz). */
+  sky: { seen: number; used: number; best: number; at: number } | null }
+export const newStatus = (): Status => ({ fw: '', gpsHz: 0, gnss: '', measuredHz: 0, dropKB: 0, messages: [], sky: null });
 
 /** Pull what the Device screen shows out of the board's "#" lines. */
 export function parseStatus(line: string, st: Status) {
   const kv = (k: string) => new RegExp(`\\b${k}=(\\S+)`).exec(line)?.[1];
   if (line.startsWith('# cfg')) { st.gpsHz = Number(kv('gps_hz') ?? st.gpsHz); st.gnss = kv('gnss') ?? st.gnss; st.fw = kv('fw') ?? 'gps-imu'; }
   else if (line.startsWith('# stat')) st.measuredHz = Number(kv('gps_hz') ?? 0);
+  else if (line.startsWith('# sky')) st.sky = { seen: Number(kv('seen') ?? 0), used: Number(kv('used') ?? 0), best: Number(/top=[^:\s]*:(\d+)/.exec(line)?.[1] ?? 0), at: Date.now() };
   else if (line.startsWith('# wifi')) st.dropKB = Number(kv('drop_kBps') ?? 0);
-  else { st.messages.push(line); if (st.messages.length > 40) st.messages.shift(); }
+  else if (!line.startsWith('#cols')) { st.messages.push(line); if (st.messages.length > 40) st.messages.shift(); }
 }

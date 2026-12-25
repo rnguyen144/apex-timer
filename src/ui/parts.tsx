@@ -1,5 +1,5 @@
 // Pieces shared by several screens.
-import React, { useSyncExternalStore } from 'react';
+import React, { useMemo, useSyncExternalStore } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { engine } from '../engine';
@@ -9,7 +9,9 @@ import { gForces } from '../core/trace';
 import { distUnit, distVal, fmt, lapTime, speedUnit, speedVal } from '../core/units';
 import type { Gate, Rec, Sample, Test, Track } from '../core/types';
 import { shareText } from '../io/files';
+import type { TrailChunk } from '../core/trail';
 import { attempt, Btn, C, Card, num, Row, T } from './kit';
+import type { Trace } from './MapView';
 
 /** Redraw when anything saved changes. */
 export const useDb = () => { useSyncExternalStore(db.sub, () => db.version, () => db.version); return db; };
@@ -28,8 +30,22 @@ export function gpsLine(): { text: string; color: string } {
   if (!s) return { text: 'Not connected', color: C.dim };
   if (s.state !== 'open') return { text: s.error || 'Connecting', color: s.state === 'closed' ? C.bad : C.warn };
   if (!e.fresh || !e.last) return { text: `${s.name}: waiting for GPS`, color: C.warn };
-  if (e.last.fix < 3) return { text: `Searching for satellites (${e.last.sats} so far)`, color: C.warn };
-  return { text: `${s.name}  ${e.last.sats ? `${e.last.sats} satellites  ` : ''}${e.hz.toFixed(0)} Hz  ±${D(e.last.hacc, 1)} ${DU()}`, color: e.good ? C.good : C.warn };
+  if (e.last.fix < 3) {
+    const k = s.status.sky, heard = k && Date.now() - k.at < 12000 ? k : null;
+    return { text: heard ? `Searching: hears ${heard.seen} satellite${heard.seen === 1 ? '' : 's'}${heard.seen && heard.best < 30 ? ', signals too weak. Needs open sky' : ''}` : `Searching for satellites (${e.last.sats} so far)`, color: C.warn };
+  }
+  return { text: `${s.name}  ${e.last.sats ? `${e.last.sats} satellites  ` : ''}${e.hz.toFixed(0)} Hz  ±${D(e.posError)} ${DU()}`, color: e.good ? C.good : C.warn };
+}
+
+const drawn = new WeakMap<TrailChunk, Trace>();
+const steps = [10, 20, 30, 45, 60, 90, 150];
+/** The line behind the car: finished chunks, drawn once, and the end that still grows. */
+export function useTrail(on: boolean, color: string, bySpeed: boolean): { traces: Trace[]; tail: Trace[]; vmax: number } {
+  const t = engine.trail, vmax = steps.find((x) => x >= t.vmax) ?? 150;
+  const make = (c: TrailChunk): Trace => ({ pts: c.pts, color, width: 4, ...(bySpeed ? { v: c.v, vmax } : {}) });
+  const traces = useMemo(() => (on ? t.chunks.map((c) => { const d = drawn.get(c); if (d && d.color === color && d.vmax === (bySpeed ? vmax : undefined)) return d; const n = make(c); drawn.set(c, n); return n; }) : []), [on, t.chunks, color, bySpeed, vmax]);
+  const tail = useMemo(() => (on && t.tail.pts.length > 1 ? [make({ pts: [...t.tail.pts], v: [...t.tail.v] })] : []), [on, t.version, color, bySpeed, vmax]);
+  return { traces, tail, vmax };
 }
 
 export function bestResult(s: Summary) {

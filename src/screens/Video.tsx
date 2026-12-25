@@ -50,7 +50,7 @@ function MiniMap({ samples, at }: { samples: Sample[]; at: Sample | null }) {
 }
 
 function liveOverlay(): Overlay {
-  const e = engine, s = e.fresh ? e.last : null, u = db.settings.units, tail = e.trail.slice(-8), g = s && tail.length > 3 ? gForces(tail, 0.25) : null, i = tail.length - 3;
+  const e = engine, s = e.fresh ? e.last : null, u = db.settings.units, tail = e.recent, g = s && tail.length > 3 ? gForces(tail, 0.25) : null, i = tail.length - 3;
   const o: Overlay = { speed: s ? S(s.v, 0) : '--', unit: speedUnit(u), gLon: g?.lon[i] ?? 0, gLat: g?.lat[i] ?? 0, clock: '', line: '' };
   if (e.lap) {
     const l = e.lap, last = l.laps[l.laps.length - 1];

@@ -7,7 +7,7 @@ import { lapTime, signed } from '../core/units';
 import type { LatLon } from '../core/types';
 import { Btn, C, Card, Empty, Item, num, Page, Row, say, SERIES, Stat, T, Toggle, useNav, useTick } from '../ui/kit';
 import { MapView } from '../ui/MapView';
-import { D, DU, S, SU, TableRow, trackGates, useDb, when } from '../ui/parts';
+import { D, DU, S, SU, TableRow, trackGates, useDb, useTrail, when } from '../ui/parts';
 import { CameraScreen } from './Video';
 import { ConnBar } from './Drag';
 import { LapDetail } from './LapDetail';
@@ -51,8 +51,9 @@ function Running() {
   const [map, setMap] = useState(false);
   const best = l.best, last = l.laps[l.laps.length - 1], d = l.delta, has = Number.isFinite(d), n = t.sectors.length ? t.sectors.length + 1 : 0;
   const color = !has ? C.text : d <= 0 ? C.good : C.bad, away = e.toLine(), th = theoreticalBest(l.laps);
-  const sec = Math.floor(Date.now() / 1000);
-  const traces = useMemo(() => [...(l.ref ? [{ pts: l.ref.samples.map((x) => [x.lat, x.lon] as LatLon), color: '#ffffff88', width: 2 }] : []), { pts: (l.running ? l.samples.slice(-4000) : l.samples.slice(-600)).map((x) => [x.lat, x.lon] as LatLon), color: SERIES[0], width: 4 }], [sec, l]);
+  const trail = useTrail(map, SERIES[0], false), here = engine.pos.at;
+  const ref = useMemo(() => (l.ref ? [{ pts: l.ref.samples.map((x) => [x.lat, x.lon] as LatLon), color: '#ffffff88', width: 2 }] : []), [l.ref]);
+  const traces = useMemo(() => [...ref, ...trail.traces], [ref, trail.traces]);
   return (
     <Page>
       <ConnBar />
@@ -91,7 +92,7 @@ function Running() {
         </Row>
         {e.error ? <Text style={{ color: C.bad }}>{e.error}</Text> : null}
       </Card>
-      {map && s ? <MapView height={280} style={{ marginBottom: 12 }} traces={traces} gates={trackGates(t)} follow={[s.lat, s.lon]} cars={[{ at: [s.lat, s.lon], hdg: s.hdg, color: SERIES[0] }]} /> : null}
+      {map && s && here ? <MapView height={280} style={{ marginBottom: 12 }} traces={traces} tail={trail.tail} gates={trackGates(t)} follow={here} cars={[{ at: here, hdg: engine.pos.hdg, color: SERIES[0] }]} /> : null}
       {l.laps.length ? <Card title="Laps">
         <TableRow head cells={['Lap', 'Time', 'To best', `Top ${SU()}`]} />
         {[...l.laps].reverse().slice(0, 30).map((x) => <TableRow key={x.n} color={x === best ? C.good : x.valid ? undefined : C.warn} cells={[String(x.n), lapTime(x.time), best && x.valid ? signed(x.time - best.time) : '', S(x.vmax, 0)]} />)}

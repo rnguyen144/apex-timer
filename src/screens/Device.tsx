@@ -3,6 +3,7 @@ import { Linking, Text } from 'react-native';
 import { engine } from '../engine';
 import { db } from '../io/db';
 import { tileStats } from '../io/tiles';
+import { BOARD_URL } from '../io/address';
 import { attempt, Btn, C, Card, Field, Page, Row, Stat, T, useTick } from '../ui/kit';
 import { D, DU, gpsLine, S, SU } from '../ui/parts';
 import type { SourceKind } from '../io/sources';
@@ -30,22 +31,24 @@ export function DeviceScreen() {
             <Stat label="Fix" value={!e.fresh ? 'Lost' : l.fix >= 3 ? '3D' : l.fix === 2 ? '2D' : 'None'} color={e.fresh && l.fix >= 3 ? C.good : C.warn} />
             <Stat label="Satellites" value={l.sats ? String(l.sats) : '--'} />
             <Stat label="Readings" value={e.hz.toFixed(1)} unit="Hz" color={e.hz >= 8 ? C.good : C.warn} />
-            <Stat label="Position" value={'±' + D(l.hacc, 1)} unit={DU()} />
+            <Stat label="Position" value={l.fix >= 2 ? '±' + D(e.posError) : '--'} unit={DU()} />
             <Stat label="Speed" value={'±' + S(l.sacc, 2)} unit={SU()} color={l.sacc <= 0.5 ? C.good : C.warn} />
             <Stat label="Height" value={D(l.alt)} unit={DU()} />
           </Row>
-          <Text style={T.dim}>{l.lat.toFixed(6)}, {l.lon.toFixed(6)}</Text>
+          {l.fix >= 2 ? <Text style={T.dim}>{l.lat.toFixed(6)}, {l.lon.toFixed(6)}</Text> : null}
+          {e.fresh && e.pos.still ? <Text style={T.dim}>Parked: the map holds its place.{e.pos.wander >= 0 ? ` The raw position strayed ${D(e.pos.wander)} ${DU()} in the last minute.` : ''}</Text> : null}
         </Card>
       ) : null}
       {s?.kind === 'board' && st ? (
         <Card title="Board">
-          <Text style={T.body}>Firmware {st.fw || 'unknown'}, set to {st.gpsHz || '--'} Hz{st.gnss ? `, ${st.gnss === 'gps_only' ? 'GPS satellites only' : 'all satellites'}` : ''}</Text>
+          <Text style={T.body}>Firmware {st.fw || 'unknown'}, set to {st.gpsHz || '--'} Hz{st.gnss ? `, ${st.gnss === 'gps_only' ? 'GPS satellites only' : st.gnss === 'gps_galileo' ? 'GPS and Galileo' : 'all satellites'}` : ''}</Text>
+          {st.sky ? <Text style={T.dim}>Hears {st.sky.seen} satellites, uses {st.sky.used}. Strongest signal {st.sky.best || '--'} dB-Hz (good is 35 or more).</Text> : null}
           {st.dropKB > 0 ? <Text style={{ color: C.warn }}>Weak Wi-Fi: {st.dropKB} kB/s lost</Text> : null}
           <Row style={{ marginVertical: 10 }}>
             <Btn small title="Fast, 18 Hz" kind={st.gpsHz >= 18 ? 'on' : 'plain'} onPress={() => s.send('F')} />
-            <Btn small title="All satellites, 10 Hz" kind={st.gpsHz && st.gpsHz < 18 ? 'on' : 'plain'} onPress={() => s.send('N')} />
+            <Btn small title="More satellites, 10 Hz" kind={st.gpsHz && st.gpsHz < 18 ? 'on' : 'plain'} onPress={() => s.send('N')} />
           </Row>
-          <Text style={T.dim}>Fast is best for timing. All satellites helps where trees or buildings hide the sky. A change takes a few seconds.</Text>
+          <Text style={T.dim}>Fast is best for timing. More satellites helps where trees or buildings hide the sky. A change takes a few seconds.</Text>
           {st.fw.startsWith('apex') ? <Btn small style={{ marginTop: 10, alignSelf: 'flex-start' }} title="Update the firmware" onPress={() => attempt('Could not open the page', () => Linking.openURL(db.settings.url.replace(/^ws/, 'http').replace(/:\d+\/?.*$/, '/')))} /> : null}
           {st.messages.slice(-5).map((m, i) => <Text key={i} style={[T.dim, { fontSize: 11 }]}>{m}</Text>)}
         </Card>
@@ -54,7 +57,7 @@ export function DeviceScreen() {
         <Field label="WebSocket address" value={url} onChange={setUrl} />
         <Row>
           <Btn small title="Save" disabled={url === db.settings.url || !/^wss?:\/\/[^\s/]+/.test(url)} onPress={() => { db.set({ url: url.trim() }); if (s?.kind === 'board') e.connect('board'); }} />
-          <Btn small title="Back to normal" onPress={() => { setUrl('ws://192.168.4.1:81/'); db.set({ url: 'ws://192.168.4.1:81/' }); }} />
+          <Btn small title="Back to normal" onPress={() => { setUrl(BOARD_URL); db.set({ url: BOARD_URL }); }} />
         </Row>
       </Card>
       {tileStats.pending ? <Text style={T.dim}>{tileStats.pending} map tiles still downloading</Text> : null}

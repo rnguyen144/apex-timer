@@ -9,20 +9,21 @@ import { db } from '../io/db';
 import { saveTiles, tileUri } from '../io/tiles';
 import { C, say, useBump } from './kit';
 
-export interface Trace { pts: LatLon[]; color: string; width?: number; v?: number[] }   // v: colour by speed
+export interface Trace { pts: LatLon[]; color: string; width?: number; v?: number[]; vmax?: number }   // v: colour by speed, over 0..vmax or its own range
 export interface Car { at: LatLon; hdg: number; color: string; label?: string }
 interface Props {
-  traces?: Trace[]; gates?: { g: Gate; color: string }[]; cars?: Car[];
+  traces?: Trace[]; tail?: Trace[];                               // tail: the part of a live trace that still grows
+  gates?: { g: Gate; color: string }[]; cars?: Car[];
   follow?: LatLon | null; fit?: LatLon[]; fitKey?: string;       // follow a point, or show all of `fit` (again when fitKey changes)
   onCentre?: (c: LatLon) => void; cross?: boolean; focus?: { at: LatLon; zoom: number; key: string } | null;
   height?: number; style?: any;
 }
-const BINS = 24;
+const BINS = 12, NONE: Trace[] = [];
 /** Blue (slow) through green and yellow to red (fast). */
 export const speedColor = (f: number) => `hsl(${Math.round(225 * (1 - Math.max(0, Math.min(1, f))))}, 95%, 55%)`;
 const clamp = (z: number) => Math.max(2, Math.min(21, z));
 
-export function MapView({ traces = [], gates = [], cars = [], follow, fit, fitKey = '', onCentre, cross, focus, height, style }: Props) {
+export function MapView({ traces = NONE, tail = NONE, gates = [], cars = [], follow, fit, fitKey = '', onCentre, cross, focus, height, style }: Props) {
   const bump = useBump();
   const [size, setSize] = useState({ w: 0, h: 0 });
   const { w, h } = size;
@@ -49,6 +50,7 @@ export function MapView({ traces = [], gates = [], cars = [], follow, fit, fitKe
   const lat = cam.lat, lon = cam.lon;
   useEffect(() => { if (!Number.isNaN(lat)) onCentre?.([lat, lon]); }, [lat, lon]);
 
+  const org = useRef<Pt | null>(null), sheet = useRef<Sheet | null>(null);
   const g0 = useRef<{ n: number; x: number; y: number; d: number; z: number; cx: number; cy: number } | null>(null);
   const pan = useRef(PanResponder.create({
     onStartShouldSetPanResponder: () => true, onMoveShouldSetPanResponder: () => true, onPanResponderTerminationRequest: () => false,
@@ -67,20 +69,6 @@ export function MapView({ traces = [], gates = [], cars = [], follow, fit, fitKe
     },
   })).current;
 
-  // Traces are projected once at zoom 0 (relative to their first point, to keep precision) and
-  // moved by scaling, so panning and replaying stay smooth with thousands of points.
-  const drawn = useMemo(() => traces.flatMap((t) => {
-    if (t.pts.length < 2) return [];
-    const S = 2 ** 20, [ox, oy] = worldPx(t.pts[0][0], t.pts[0][1], 0);
-    const P = t.pts.map(([a, o]) => { const [x, y] = worldPx(a, o, 0); return `${((x - ox) * S).toFixed(1)} ${((y - oy) * S).toFixed(1)}`; });
-    if (!t.v) return [{ ox, oy, d: 'M' + P.join('L'), color: t.color, width: t.width ?? 3 }];
-    let lo = Infinity, hi = -Infinity;
-    for (const v of t.v) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
-    const bins = new Array<string>(BINS).fill('');
-    for (let i = 1; i < P.length; i++) { const k = Math.min(BINS - 1, Math.floor((((t.v[i] + t.v[i - 1]) / 2 - lo) / (hi - lo || 1)) * BINS)); bins[k] += `M${P[i - 1]}L${P[i]}`; }
-    return bins.map((d, k) => ({ ox, oy, d, color: speedColor(k / (BINS - 1)), width: t.width ?? 4 })).filter((b) => b.d);
-  }), [traces]);
-
   const [cx, cy] = ok ? worldPx(cam.lat, cam.lon, cam.z) : [0, 0];
   const px = (p: LatLon): [number, number] => { const [x, y] = worldPx(p[0], p[1], cam.z); return [w / 2 + x - cx, h / 2 + y - cy]; };
   const tiles: React.ReactNode[] = [], tz = Math.max(1, Math.min(MAX_ZOOM, Math.round(cam.z))), k = 2 ** (cam.z - tz), ts = 256 * k;
@@ -96,14 +84,24 @@ export function MapView({ traces = [], gates = [], cars = [], follow, fit, fitKe
       if (up) tiles.push(<View key={`p${tz}/${x}/${y}`} style={[box, { overflow: 'hidden' }]}><Image source={{ uri: up }} fadeDuration={0} style={{ position: 'absolute', left: -(x & 1) * ts, top: -(y & 1) * ts, width: 2 * ts, height: 2 * ts }} /></View>);
     }
   }
-  const mpp = ok ? metersPerPx(cam.lat, cam.z) : 1, bar = niceMetres(mpp * 90), K = 2 ** cam.z, S = K / 2 ** 20;
+  // The traces are drawn on a sheet larger than the screen. Following a car only slides the sheet; it is
+  // drawn again after a zoom, or when its edge comes near.
+  const o = org.current, z0 = 2 ** cam.z, ax = cx / z0, ay = cy / z0, first = traces[0]?.pts[0] ?? tail[0]?.pts[0];
+  if (first) { const [x, y] = worldPx(first[0], first[1], 0); if (!o || Math.hypot(o.x - x, o.y - y) > 0.05) org.current = { x, y }; }
+  const sh = sheet.current;
+  if (ok && (!sh || sh.z !== cam.z || sh.w !== w || sh.h !== h || Math.abs(ax - sh.x) * z0 > MARGIN || Math.abs(ay - sh.y) * z0 > MARGIN)) sheet.current = { x: ax, y: ay, z: cam.z, w, h };
+  const at = sheet.current, slide = at ? { position: 'absolute' as const, left: -MARGIN, top: -MARGIN, transform: [{ translateX: (at.x - ax) * z0 }, { translateY: (at.y - ay) * z0 }] } : null;
+  const mpp = ok ? metersPerPx(cam.lat, cam.z) : 1, bar = niceMetres(mpp * 90);
   return (
     <View style={[{ overflow: 'hidden', backgroundColor: '#1a1f26' }, height ? { height, borderRadius: 12 } : { flex: 1 }, style]} onLayout={(e) => setSize({ w: Math.round(e.nativeEvent.layout.width), h: Math.round(e.nativeEvent.layout.height) })}>
       <View style={StyleSheet.absoluteFill} {...pan.panHandlers}>
         {tiles}
+        {ok && slide && org.current ? <View pointerEvents="none" style={slide}>
+          <TraceSheet traces={traces} org={org.current} at={at!} />
+          {tail.length ? <View style={{ position: 'absolute', left: 0, top: 0 }}><TraceSheet traces={tail} org={org.current} at={at!} /></View> : null}
+        </View> : null}
         {ok ? (
           <Svg width={w} height={h} style={StyleSheet.absoluteFill} pointerEvents="none">
-            {drawn.map((t, i) => <Path key={i} d={t.d} transform={`translate(${w / 2 + t.ox * K - cx} ${h / 2 + t.oy * K - cy}) scale(${S})`} stroke={t.color} strokeWidth={t.width / S} strokeLinecap="round" strokeLinejoin="round" fill="none" />)}
             {gates.map(({ g, color }, i) => {
               const [ax, ay] = px(g.a), [bx, by] = px(g.b), mx = (ax + bx) / 2, my = (ay + by) / 2, a = (g.dir * Math.PI) / 180;
               return <React.Fragment key={'g' + i}><Line x1={ax} y1={ay} x2={bx} y2={by} stroke="#000" strokeWidth={6} /><Line x1={ax} y1={ay} x2={bx} y2={by} stroke={color} strokeWidth={3.5} /><Path d={arrow(mx + 16 * Math.sin(a), my - 16 * Math.cos(a), g.dir, 7)} fill={color} stroke="#000" strokeWidth={1} /></React.Fragment>;
@@ -129,6 +127,59 @@ export function MapView({ traces = [], gates = [], cars = [], follow, fit, fitKe
     </View>
   );
 }
+// ---- traces
+interface Pt { x: number; y: number }                       // world pixels at zoom 0
+interface Sheet extends Pt { z: number; w: number; h: number }
+interface Part { color: string; width: number; d: string }
+const MARGIN = 140, UNIT = 2 ** 20;
+const cache = new WeakMap<Trace, { org: Pt; parts: Part[] }>();
+
+/** A trace as path data relative to `org`, one part per colour. Worked out once per trace. */
+function partsOf(t: Trace, org: Pt): Part[] {
+  const c = cache.get(t);
+  if (c && c.org === org) return c.parts;
+  const P: string[] = [], V: number[] = [], n = t.pts.length;
+  // points closer together than this can't be told apart at any zoom, and a parked car has thousands
+  const gap = 0.8 / (metersPerPx(t.pts[0]?.[0] ?? 0, 0) / UNIT);
+  let lx = NaN, ly = NaN;
+  for (let i = 0; i < n; i++) {
+    const [wx, wy] = worldPx(t.pts[i][0], t.pts[i][1], 0), x = (wx - org.x) * UNIT, y = (wy - org.y) * UNIT;
+    if (i && i < n - 1 && Math.hypot(x - lx, y - ly) < gap) continue;
+    P.push(`${x.toFixed(1)} ${y.toFixed(1)}`); if (t.v) V.push(t.v[i]);
+    lx = x; ly = y;
+  }
+  const parts: Part[] = [];
+  if (P.length > 1 && !t.v) parts.push({ color: t.color, width: t.width ?? 3, d: 'M' + P.join('L') });
+  else if (P.length > 1) {
+    let lo = Infinity, hi = -Infinity;
+    if (t.vmax !== undefined) { lo = 0; hi = t.vmax; } else for (const v of V) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const bins = new Array<string>(BINS).fill('');
+    let was = -1;
+    for (let i = 1; i < P.length; i++) {
+      const k = Math.max(0, Math.min(BINS - 1, Math.floor((((V[i] + V[i - 1]) / 2 - lo) / (hi - lo || 1)) * BINS)));
+      bins[k] += k === was ? `L${P[i]}` : `M${P[i - 1]}L${P[i]}`; was = k;
+    }
+    bins.forEach((d, k) => { if (d) parts.push({ color: speedColor(k / (BINS - 1)), width: t.width ?? 4, d }); });
+  }
+  cache.set(t, { org, parts });
+  return parts;
+}
+
+/** All traces, drawn only when they, the zoom or the sheet's place change. */
+const TraceSheet = React.memo(function TraceSheet({ traces, org, at }: { traces: Trace[]; org: Pt; at: Sheet }) {
+  const paths = useMemo(() => {
+    const m = new Map<string, Part>();
+    for (const t of traces) for (const p of partsOf(t, org)) { const k = p.color + p.width, q = m.get(k); if (q) q.d += p.d; else m.set(k, { ...p }); }
+    return [...m.values()];
+  }, [traces, org]);
+  const K = 2 ** at.z, S = K / UNIT, W = at.w + 2 * MARGIN, H = at.h + 2 * MARGIN;
+  return (
+    <Svg width={W} height={H}>
+      {paths.map((t) => <Path key={t.color + t.width} d={t.d} transform={`translate(${W / 2 + (org.x - at.x) * K} ${H / 2 + (org.y - at.y) * K}) scale(${S})`} stroke={t.color} strokeWidth={t.width / S} strokeLinecap="round" strokeLinejoin="round" fill="none" />)}
+    </Svg>
+  );
+});
+
 const Tool = ({ label, text, onPress }: { label: string; text: string; onPress: () => void }) => (
   <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => [st.tool, pressed && { opacity: 0.6 }]}><Text style={{ color: C.text, fontWeight: '700', fontSize: text.length > 1 ? 12 : 20 }}>{text}</Text></Pressable>
 );

@@ -29,7 +29,7 @@ const STATE = { nofix: ['Waiting for GPS', C.warn], moving: ['Stop for a standin
 export function DragScreen() {
   useTick(12); useDb();
   const nav = useNav(), e = engine, s = e.last, live = e.fresh && !!s, st = db.settings;
-  const g = live ? gForces(e.trail.slice(-8), 0.25).lon.at(-3) ?? 0 : 0;
+  const g = live ? gForces(e.recent, 0.25).lon.at(-3) ?? 0 : 0;
   const [text, color] = !e.source ? ['Connect a GPS to start', C.dim] : e.lap ? ['The lap timer is running', C.blue] : !e.armed ? ['Timing is off', C.dim] : live ? STATE[e.det.state] : STATE.nofix;
   let clock = '0.00';
   if (e.det.state === 'accel' && s) { const p = prepareAccel(e.det.cur); clock = (s.t - (p.t0 ?? p.s[0]?.t ?? s.t)).toFixed(2); }

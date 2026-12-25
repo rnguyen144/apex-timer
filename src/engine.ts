@@ -3,6 +3,8 @@
 import * as Speech from 'expo-speech';
 import { analyze, isBrake, RunDetector, type Pull } from './core/drag';
 import { distM, gateCentre, makeGate } from './core/geo';
+import { StillFilter } from './core/still';
+import { Trail } from './core/trail';
 import { LapTimer, lapSamples, nearestTrack, RefLap, type LapEvent } from './core/laps';
 import { simLaps } from './core/sim';
 import { lapTime, signed } from './core/units';
@@ -12,14 +14,16 @@ import { fetchWeather } from './io/online';
 import { BoardSource, DemoSource, PhoneSource, type Source, type SourceKind } from './io/sources';
 
 export const FREE: Track = { id: '', name: 'Free drive', closed: true, start: makeGate(0, 0, 0, 1), finish: null, sectors: [] };
-const TRAIL = 12000;       // samples kept for the live map (11 min at 18 Hz)
+const BEST_ERROR = 1.5;    // m: what the receiver's data sheet promises under open sky
 
 class Engine {
   source: Source | null = null;
   last: Sample | null = null;
   lastAt = 0;                       // phone clock, ms
   hz = 0;
-  trail: Sample[] = [];
+  readonly pos = new StillFilter();     // for the map only; timing uses the raw samples
+  readonly trail = new Trail();
+  recent: Sample[] = [];                // the last few with a position, for the live g
   wallOff = NaN;                    // phone clock (s) minus GPS time, smallest seen = least delay
   armed = true;
   live: Result[] = [];              // finished in the pull in progress
@@ -30,13 +34,14 @@ class Engine {
   error = '';
   readonly det = new RunDetector((p) => this.onPull(p));
   private times: number[] = [];
+  private fixT = NaN;               // newest sample with a position
   private lapId = '';
   private lapSaved = 0;
 
   connect(kind: SourceKind) {
     this.disconnect();
     this.det.reset();
-    this.trail = []; this.times = []; this.last = null; this.wallOff = NaN; this.live = [];
+    this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.last = null; this.wallOff = NaN; this.live = [];
     const on = (s: Sample) => this.onSample(s);
     this.source = kind === 'board' ? new BoardSource(db.settings.url, on) : kind === 'phone' ? new PhoneSource(on) : new DemoSource(kind, on);
     if (kind === 'demo-lap' && !db.tracks.some((t) => t.id === 'demo')) db.saveTrack(simLaps({ pace: [1] }).track);
@@ -46,16 +51,25 @@ class Engine {
   get fresh() { return !!this.last && Date.now() - this.lastAt < 1500; }
   get good() { return this.fresh && this.last!.fix >= 3 && this.last!.sacc <= 0.5; }
 
+  /** Position error to show, m. The receiver's own figure ignores reflections, so never better than the data sheet or than what was seen while parked. */
+  get posError() { return this.last ? Math.max(BEST_ERROR, this.last.hacc, this.pos.wander || 0) : NaN; }
+
   private onSample(s: Sample) {
     const now = Date.now();
-    if (this.last && s.t < this.last.t) { this.det.reset(); this.trail = []; this.times = []; this.wallOff = NaN; if (this.lap) this.stopLaps(); }
+    if (this.last && s.t < this.last.t) { this.det.reset(); this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.wallOff = NaN; if (this.lap) this.stopLaps(); }
     this.last = s; this.lastAt = now;
     const off = now / 1000 - s.t;
     if (!(off > this.wallOff)) this.wallOff = off;
     this.times.push(s.t);
     while (s.t - this.times[0] > 2) this.times.shift();
     this.hz = this.times.length > 2 ? (this.times.length - 1) / (s.t - this.times[0]) : 0;
-    if (s.fix >= 2) { this.trail.push(s); if (this.trail.length > TRAIL) this.trail.splice(0, TRAIL / 6); }
+    this.pos.feed(s);
+    if (s.fix >= 2) {
+      if (s.t - this.fixT > 3) this.trail.gap();
+      this.fixT = s.t;
+      this.recent = [...this.recent.slice(-7), s];
+      this.trail.add(this.pos.at!, this.pos.still ? 0 : s.v);
+    }
     try {
       if (this.lap) this.lap.feed(s);
       else if (this.armed) this.feedDrag(s);

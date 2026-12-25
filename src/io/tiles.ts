@@ -3,7 +3,7 @@ import { Directory, File, Paths } from 'expo-file-system';
 import { LAYERS, MAX_ZOOM, type Layer } from './layers';
 
 const dir = new Directory(Paths.document, 'tiles');
-const ready = new Set<string>(), queued = new Set<string>(), failed = new Map<string, number>();
+const ready = new Map<string, string>(), looked = new Map<string, number>(), queued = new Set<string>(), failed = new Map<string, number>();
 const queue: { k: string; url: string }[] = [];
 let running = 0;
 export const tileStats = { pending: 0, failed: 0 };
@@ -15,7 +15,7 @@ function pump() {
     if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
     const f = new File(dir, k);
     File.downloadFileAsync(url, f, { idempotent: true })
-      .then(() => { ready.add(k); failed.delete(k); tileStats.failed = 0; })
+      .then(() => { ready.set(k, f.uri); failed.delete(k); tileStats.failed = 0; })
       .catch(() => { failed.set(k, Date.now()); tileStats.failed++; try { if (f.exists) f.delete(); } catch {} })
       .finally(() => { running--; queued.delete(k); tileStats.pending = queue.length + running; pump(); });
   }
@@ -37,9 +37,14 @@ export function tileUri(l: Layer, z: number, x: number, y: number): string | nul
   const n = 2 ** z;
   if (y < 0 || y >= n) return null;
   x = ((x % n) + n) % n;
-  const k = key(l, z, x, y), f = new File(dir, k);
-  if (ready.has(k)) return f.uri;
-  if (!queued.has(k) && f.exists) { ready.add(k); return f.uri; }
+  const k = key(l, z, x, y), have = ready.get(k);
+  if (have) return have;
+  // the map asks many times a second: look on the disk only now and then
+  if (queued.has(k) || Date.now() - (looked.get(k) ?? 0) < 3000) return null;
+  if (looked.size > 3000) looked.clear();
+  looked.set(k, Date.now());
+  const f = new File(dir, k);
+  if (f.exists) { ready.set(k, f.uri); return f.uri; }
   if (want(l, z, x, y, true)) pump();
   return null;
 }
@@ -57,4 +62,4 @@ export function saveTiles(l: Layer, boxes: { z: number; x0: number; x1: number; 
   pump();
   return n;
 }
-export function clearTiles() { try { if (dir.exists) dir.delete(); } catch {} ready.clear(); }
+export function clearTiles() { try { if (dir.exists) dir.delete(); } catch {} ready.clear(); looked.clear(); }

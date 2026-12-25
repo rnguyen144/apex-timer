@@ -3,6 +3,7 @@ import * as Location from 'expo-location';
 import type { Sample } from '../core/types';
 import { GpsParser, LineSplitter, newStatus, parseStatus, type Status } from '../core/stream';
 import { simDrag, simLaps, toLine } from '../core/sim';
+import { BOARD_URL, OLD_BOARD_URL } from './address';
 
 export type SourceKind = 'board' | 'phone' | 'demo-drag' | 'demo-lap';
 export interface Source {
@@ -21,6 +22,7 @@ export class BoardSource implements Source {
   private stopped = false;
   private timers: ReturnType<typeof setTimeout>[] = [];
   private lastMsg = 0;
+  private tries = 0;
   private parser = new GpsParser();
   constructor(private url: string, private onSample: OnSample) { this.open(); }
 
@@ -28,7 +30,9 @@ export class BoardSource implements Source {
     this.state = 'connecting';
     const split = new LineSplitter();
     let ws: WebSocket;
-    try { ws = new WebSocket(this.url); } catch { this.state = 'closed'; this.error = 'That address is not valid'; return; }
+    // with the standard address, a board on older firmware is found too: every other try goes to its address
+    const at = this.url === BOARD_URL && this.tries % 2 ? OLD_BOARD_URL : this.url;
+    try { ws = new WebSocket(at); } catch { this.state = 'closed'; this.error = 'That address is not valid'; return; }
     this.ws = ws;
     let ended = false;
     const end = (why: string) => {
@@ -37,8 +41,9 @@ export class BoardSource implements Source {
       clearTimeout(slow); clearInterval(quiet);
       try { ws.close(); } catch {}
       if (this.stopped) return;
+      if (this.state !== 'open') this.tries++;            // a dropped connection is tried again where it was
       this.state = 'closed'; this.error = why;
-      this.timers.push(setTimeout(() => { if (!this.stopped) this.open(); }, 2500));
+      this.timers.push(setTimeout(() => { if (!this.stopped) this.open(); }, this.tries % 2 ? 300 : 2500));
     };
     const slow = setTimeout(() => end('No answer. Is the phone on the board\'s Wi-Fi?'), 5000);
     // the board sends a status line every second: silence means the link is dead, whatever the socket says

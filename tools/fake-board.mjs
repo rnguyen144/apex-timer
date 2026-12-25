@@ -14,7 +14,7 @@ const frame = (text) => {
   return Buffer.concat([h, p]);
 };
 const all = (text) => clients.forEach((c) => c.write(frame(text)));
-const header = () => `# cfg fw=apex-fake gps_hz=${fast ? 18 : 10} gnss=${fast ? 'gps_only' : 'all'} gps=ok\n`;
+const header = () => `# cfg fw=apex-fake gps_hz=${fast ? 18 : 10} gnss=${fast ? 'gps_only' : 'gps_galileo'} gps=ok\n`;
 
 const srv = createServer((_, r) => r.end('Apex fake board'));
 srv.on('upgrade', (q, s) => {
