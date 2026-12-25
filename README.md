@@ -1,0 +1,84 @@
+# Apex
+
+A GPS performance timer and lap timer for iPhone and Android, with the features of the Dragy and
+Dragy Lap apps. It uses the XIAO ESP32-C6 GPS board ([XIAO-C6-Apex](https://github.com/rnguyen144/XIAO-C6-Apex)
+firmware) at 18 readings a second. Not connected with Dragy in any way.
+
+Expo SDK 58, React Native, TypeScript. Runs in the free **Expo Go** app.
+
+## Start
+
+1. Install Expo Go on the phone. Phone and PC on the same Wi-Fi.
+2. Double-click `dev.cmd` and scan the QR code (iPhone: Camera app, Android: Expo Go). Node comes from `..\tools\node22`.
+   On a fresh PC run `npm install` here first.
+3. No board needed to try it: **Connect > Demo: drag strip** or **Demo: race track**.
+
+`dev.cmd` needs the PC. To open the app at the track without it, publish it to your Expo account:
+
+    npx eas-cli@latest login
+    npx eas-cli@latest init
+    npx eas-cli@latest update:configure
+
+once, then `publish.cmd` after every change. Open it in Expo Go once with internet before you go.
+
+## At the track
+
+1. At home, with internet: open the map there and tap **Save** (map tiles), add the track, get the weather.
+2. Power the board and join the Wi-Fi **Apex** (password `apextimer1`). It has no internet: stay connected.
+   On Android, turn mobile data off if it won't connect.
+3. **Connect > Apex GPS board**. Wait for the green dot.
+
+The XIAO-C6-GPS-IMU firmware in Wi-Fi host mode works too (network Mapache, same address), without slope from
+vertical speed.
+
+## What it does
+
+| | |
+|---|---|
+| Drag | Finds runs by itself: standing starts, rolling starts and braking. 60 ft to 1 mile with trap speed, 0-60, 0-100, 60-130, 100-200 km/h, 60-0, 100-0 and more, plus your own speed or distance tests. Spoken results |
+| Validity | Slope, GPS accuracy and data gaps are checked. Downhill of more than 1 % is not valid |
+| Rollout | 1 ft rollout on or off, also afterwards |
+| Weather | Density altitude and sea-level correction, from Open-Meteo or typed in |
+| Timeslip | Charts of speed, g and height, map coloured by speed, power estimate, note, picture to share |
+| Laps | Circuit or point to point, sectors, live gap to a reference lap, predicted time, ideal lap, best rolling lap. The reference is your best, or any saved lap, also a friend's |
+| Tracks | Search by name with the shape from OpenStreetMap, set the line where you drive, or place lines on a recorded drive. Old drives can be timed again with new lines |
+| Compare | 2 to 4 runs or laps: tables, speed, time gap, map, grip circle |
+| Replay | Side by side on the map or in 3D, ¼ to 5 times speed |
+| Map | Live position and trail, saved drives, satellite or street, works offline once saved |
+| Video | Film with live numbers, or add GoPro/DJI/phone video. Plays back with speed, g, timer and track map |
+| History | Search, filter, import, delete. Everything is saved by itself |
+| Garage | Several cars with photo and details, performance report with progress |
+| Leaderboard | On the phone: your runs and those friends send you |
+| Export | Apex file, VBO, CSV, GPX, picture, full backup |
+
+One video with the numbers in the picture: in the player, share the video and the overlay (`.ass`) to a PC,
+select both and drop them on `tools\burn-overlay.cmd` (needs ffmpeg: `winget install Gyan.FFmpeg`).
+
+## Limits
+
+- The leaderboard is not online: that needs a server.
+- Two cameras at once and burning the numbers in on the phone aren't possible in Expo Go.
+- Video from another camera is lined up by hand ("It starts here").
+- No OBD data and no battery level: the board has neither.
+- Phone GPS gives about one reading a second. Times from it are marked not valid.
+
+## How times are worked out
+
+Speed is the receiver's Doppler speed, straight between readings; distance is its integral. The start of a run is
+found between readings by extending the first moving ones back to zero. On **simulated** 18 Hz data with noise, 0-60
+is off by 5 to 8 ms rms with rollout and 13 to 64 ms without (it depends on how the car launches), 60-130 by
+about 8 ms, and lap times by at most 14 ms. `node tools/launch-study.ts` repeats the launch comparison.
+
+## Tests
+
+`test.cmd` runs the timing, lap, comparison and file tests on simulated drives, and the type check.
+`node --no-warnings tools/fake-board.mjs drag 8181` stands in for the board: set the address in the app to `ws://<PC>:8181/`.
+
+## Code
+
+| | |
+|---|---|
+| `src/core` | Timing, laps, geometry, weather, exports. No phone code; runs in Node |
+| `src/engine.ts` | Live side: GPS source to timers to saved recordings |
+| `src/io` | GPS sources, storage, map tiles, online services. `*.web.ts` are browser versions for testing |
+| `src/ui`, `src/screens` | Interface |

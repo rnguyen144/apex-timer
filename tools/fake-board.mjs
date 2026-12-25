@@ -1,0 +1,51 @@
+// A stand-in for the GPS board: sends a simulated drive over WebSocket, in the firmware's own format.
+//   node --no-warnings tools/fake-board.mjs [drag|lap] [port]
+// Then set the board address in the app to ws://<this PC>:81/ .
+import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
+import { networkInterfaces } from 'node:os';
+import { simDrag, simLaps, toLine } from '../src/core/sim.ts';
+
+const kind = process.argv[2] ?? 'drag', port = Number(process.argv[3] ?? 81);
+let fast = true;
+const clients = new Set();
+const frame = (text) => {
+  const p = Buffer.from(text), h = p.length < 126 ? Buffer.from([0x81, p.length]) : Buffer.from([0x81, 126, p.length >> 8, p.length & 255]);
+  return Buffer.concat([h, p]);
+};
+const all = (text) => clients.forEach((c) => c.write(frame(text)));
+const header = () => `# cfg fw=apex-fake gps_hz=${fast ? 18 : 10} gnss=${fast ? 'gps_only' : 'all'} gps=ok\n`;
+
+const srv = createServer((_, r) => r.end('Apex fake board'));
+srv.on('upgrade', (q, s) => {
+  const key = createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
+  s.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
+  clients.add(s); s.write(frame(header()));
+  s.on('data', (b) => {                       // one-character commands, masked by the client
+    const op = b[0] & 15, n = b[1] & 127;
+    if (op === 8) return s.end();
+    if (op !== 1 || n > 125) return;
+    for (let i = 0; i < n; i++) { const c = String.fromCharCode(b[6 + i] ^ b[2 + (i % 4)]); if (c === 'F' || c === 'N') fast = c === 'F'; if ('hFN'.includes(c)) all(header()); }
+  });
+  s.on('close', () => clients.delete(s)); s.on('error', () => clients.delete(s));
+});
+
+let run = [], i = 0, tEnd = 200000, seed = 0;
+const more = () => {
+  seed++; i = 0;
+  const o = { t0: tEnd, noisePos: 0.2, noiseV: 0.03, seed };
+  run = (kind === 'lap' ? simLaps({ ...o, pace: Array.from({ length: 30 }, (_, k) => 0.95 + ((k * 3) % 5) * 0.012) }) : simDrag({ ...o, power: 150 + ((seed * 17) % 35), vmax: 64 })).samples;
+  tEnd = run[run.length - 1].t + 1 / 18;
+};
+more();
+const t0 = Date.now(), base = 200000;
+let sent = 0;
+setInterval(() => {
+  const now = base + (Date.now() - t0) / 1000;
+  for (;;) { if (i >= run.length) more(); if (run[i].t > now) break; const x = run[i++]; if (fast || i % 2) { all(toLine(x, Date.now()) + '\n'); sent++; } }
+}, 15);
+setInterval(() => { all(`# stat gps_hz=${sent} loop_max_us=900\n# wifi clients=${clients.size} drop_kBps=0\n`); sent = 0; }, 1000);
+srv.listen(port, () => {
+  const ip = Object.values(networkInterfaces()).flat().filter((x) => x.family === 'IPv4' && !x.internal).map((x) => x.address);
+  console.log(`Fake board (${kind}) at ${[...ip, 'localhost'].map((x) => `ws://${x}:${port}/`).join('  ')}`);
+});

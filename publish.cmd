@@ -1,0 +1,14 @@
+@echo off
+rem Publishes the code to your Expo account, so the phone opens it without the PC. Set up once as the README says.
+set "PATH=%~dp0..\tools\node22;%PATH%"
+cd /d "%~dp0"
+call npm run -s typecheck || goto :fail
+call npm run -s test || goto :fail
+set "MSG=%*"
+if "%MSG%"=="" set "MSG=update"
+call npx eas-cli@latest update --branch main --environment production --message "%MSG%" --non-interactive || goto :fail
+echo Published. Close and reopen Apex in Expo Go to get it.
+exit /b 0
+:fail
+echo NOT published: fix the error above first.
+exit /b 1

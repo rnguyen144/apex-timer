@@ -1,0 +1,59 @@
+// GPS board line protocol -> Sample. Understands two firmwares:
+//   XIAO-C6-Apex      G,t_us,itow_ms,fix,sats,lat,lon,alt,speed,heading,vel_down,hacc,vacc,sacc,pdop,utc_ms
+//   XIAO-C6-GPS-IMU   GPS,t_us,itow_ms,fix,sats,lat,lon,alt,speed,heading,hacc,vacc,sacc,pdop
+import type { Sample } from './types.ts';
+
+const WEEK = 604800;
+
+export class LineSplitter {
+  private buf = '';
+  feed(text: string, onLine: (l: string) => void) {
+    const parts = (this.buf + text).split('\n');
+    this.buf = parts.pop()!;
+    if (this.buf.length > 4096) this.buf = '';
+    for (const p of parts) onLine(p.endsWith('\r') ? p.slice(0, -1) : p);
+  }
+  reset() { this.buf = ''; }
+}
+
+export class GpsParser {
+  private week = 0;
+  private last = -Infinity;
+  /** UTC ms of the newest fix, 0 when unknown. */
+  utcMs = 0;
+
+  /** A Sample, or null when the line isn't a usable new GPS line. */
+  parse(line: string): Sample | null {
+    const neu = line.startsWith('G,');
+    if (!neu && !line.startsWith('GPS,')) return null;
+    const p = line.split(',');
+    if (p.length < (neu ? 16 : 14)) return null;
+    const x = p.slice(1).map((s) => (s === '' ? NaN : Number(s)));
+    const [, itow, fix, sats, lat, lon, alt, v, hdg] = x;
+    const vd = neu ? x[9] : NaN, o = neu ? 10 : 9;
+    const hacc = x[o], sacc = x[o + 2];
+    if (![itow, fix, sats, lat, lon, alt, v, hdg, hacc, sacc].every(Number.isFinite)) return null;
+    if (Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    let t = itow / 1000 + this.week * WEEK;
+    if (t < this.last - WEEK / 2) { this.week++; t += WEEK; }     // GPS week rollover (Saturday night)
+    if (t <= this.last) {
+      if (this.last - t < 5) return null;                          // repeated or late epoch
+      this.week = 0; t = itow / 1000;                              // receiver restarted its clock
+    }
+    this.last = t;
+    this.utcMs = neu && x[14] > 0 ? x[14] : 0;
+    return { t, lat, lon, alt, v, hdg, vd: Number.isFinite(vd) ? vd : NaN, hacc, sacc, sats, fix };
+  }
+}
+
+export interface Status { fw: string; gpsHz: number; gnss: string; measuredHz: number; dropKB: number; messages: string[] }
+export const newStatus = (): Status => ({ fw: '', gpsHz: 0, gnss: '', measuredHz: 0, dropKB: 0, messages: [] });
+
+/** Pull what the Device screen shows out of the board's "#" lines. */
+export function parseStatus(line: string, st: Status) {
+  const kv = (k: string) => new RegExp(`\\b${k}=(\\S+)`).exec(line)?.[1];
+  if (line.startsWith('# cfg')) { st.gpsHz = Number(kv('gps_hz') ?? st.gpsHz); st.gnss = kv('gnss') ?? st.gnss; st.fw = kv('fw') ?? 'gps-imu'; }
+  else if (line.startsWith('# stat')) st.measuredHz = Number(kv('gps_hz') ?? 0);
+  else if (line.startsWith('# wifi')) st.dropKB = Number(kv('drop_kBps') ?? 0);
+  else { st.messages.push(line); if (st.messages.length > 40) st.messages.shift(); }
+}

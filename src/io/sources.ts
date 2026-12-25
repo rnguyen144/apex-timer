@@ -1,0 +1,116 @@
+// Where GPS samples come from: the board (WebSocket), the phone's own GPS, or a simulated drive.
+import * as Location from 'expo-location';
+import type { Sample } from '../core/types';
+import { GpsParser, LineSplitter, newStatus, parseStatus, type Status } from '../core/stream';
+import { simDrag, simLaps, toLine } from '../core/sim';
+
+export type SourceKind = 'board' | 'phone' | 'demo-drag' | 'demo-lap';
+export interface Source {
+  kind: SourceKind; name: string;
+  state: 'connecting' | 'open' | 'closed';
+  error: string;
+  status: Status;
+  send(cmd: string): void;
+  stop(): void;
+}
+type OnSample = (s: Sample) => void;
+
+export class BoardSource implements Source {
+  kind = 'board' as const; name = 'Apex GPS board'; state: Source['state'] = 'connecting'; error = ''; status = newStatus();
+  private ws!: WebSocket;
+  private stopped = false;
+  private timers: ReturnType<typeof setTimeout>[] = [];
+  private lastMsg = 0;
+  private parser = new GpsParser();
+  constructor(private url: string, private onSample: OnSample) { this.open(); }
+
+  private open() {
+    this.state = 'connecting';
+    const split = new LineSplitter();
+    let ws: WebSocket;
+    try { ws = new WebSocket(this.url); } catch { this.state = 'closed'; this.error = 'That address is not valid'; return; }
+    this.ws = ws;
+    let ended = false;
+    const end = (why: string) => {
+      if (ended) return;
+      ended = true;
+      clearTimeout(slow); clearInterval(quiet);
+      try { ws.close(); } catch {}
+      if (this.stopped) return;
+      this.state = 'closed'; this.error = why;
+      this.timers.push(setTimeout(() => { if (!this.stopped) this.open(); }, 2500));
+    };
+    const slow = setTimeout(() => end('No answer. Is the phone on the board\'s Wi-Fi?'), 5000);
+    // the board sends a status line every second: silence means the link is dead, whatever the socket says
+    const quiet = setInterval(() => { if (this.state === 'open' && Date.now() - this.lastMsg > 4000) end('Connection lost'); }, 1000);
+    ws.onopen = () => { if (ended) return; clearTimeout(slow); this.state = 'open'; this.error = ''; this.lastMsg = Date.now(); };
+    ws.onmessage = (e) => {
+      if (ended || this.stopped || typeof e.data !== 'string') return;
+      this.lastMsg = Date.now();
+      split.feed(e.data, (l) => {
+        if (l.startsWith('#')) parseStatus(l, this.status);
+        else { const s = this.parser.parse(l); if (s) this.onSample(s); }
+      });
+    };
+    ws.onerror = () => end('Could not connect. Is the phone on the board\'s Wi-Fi?');
+    ws.onclose = () => end('Disconnected');
+  }
+  send(cmd: string) { if (this.state === 'open') this.ws.send(cmd); }
+  stop() { this.stopped = true; this.timers.forEach(clearTimeout); try { this.ws?.close(); } catch {} }
+}
+
+/** About 1 fix a second: fine for the map and for trying things, too slow for valid times. */
+export class PhoneSource implements Source {
+  kind = 'phone' as const; name = 'Phone GPS'; state: Source['state'] = 'connecting'; error = ''; status = newStatus();
+  private sub: Location.LocationSubscription | null = null;
+  private stopped = false;
+  constructor(onSample: OnSample) {
+    let last = 0;
+    (async () => {
+      const p = await Location.requestForegroundPermissionsAsync();
+      if (!p.granted) throw new Error('Location permission is off');
+      const sub = await Location.watchPositionAsync({ accuracy: Location.Accuracy.BestForNavigation, timeInterval: 200, distanceInterval: 0 }, (x) => {
+        const c = x.coords, t = x.timestamp / 1000;
+        if (this.stopped || t <= last) return;
+        last = t;
+        onSample({ t, lat: c.latitude, lon: c.longitude, alt: c.altitude ?? 0, v: Math.max(0, c.speed ?? 0), hdg: c.heading && c.heading >= 0 ? c.heading : 0,
+                   vd: NaN, hacc: c.accuracy ?? 99, sacc: 0.4, sats: 0, fix: (c.accuracy ?? 99) < 50 ? 3 : 0 });
+      });
+      if (this.stopped) sub.remove(); else { this.sub = sub; this.state = 'open'; }
+    })().catch((e) => { this.state = 'closed'; this.error = String(e?.message ?? e); });
+  }
+  send() {}
+  stop() { this.stopped = true; this.sub?.remove(); }
+}
+
+/** Simulated drives, sent through the same text format as the board. */
+export class DemoSource implements Source {
+  state: Source['state'] = 'open'; error = ''; status = { ...newStatus(), fw: 'demo', gpsHz: 18, measuredHz: 18, gnss: 'gps_only' };
+  readonly name: string;
+  private timer: ReturnType<typeof setInterval>;
+  constructor(readonly kind: 'demo-drag' | 'demo-lap', onSample: OnSample, speed = 1) {
+    this.name = kind === 'demo-lap' ? 'Demo laps' : 'Demo drag strip';
+    const parser = new GpsParser();
+    let round = 0, next: Sample[] = [], i = 0, tEnd = 100000;
+    const clock0 = Date.now(), base = tEnd;
+    const more = () => {
+      round++;
+      next = kind === 'demo-lap'
+        ? simLaps({ t0: tEnd, noisePos: 0.15, noiseV: 0.03, seed: round, pace: Array.from({ length: 30 }, (_, k) => [0.95, 0.985, 1, 0.97, 0.99][k % 5] + ((k * 7) % 9) * 0.0015) }).samples
+        : simDrag({ t0: tEnd, noisePos: 0.2, noiseV: 0.03, seed: round, power: 150 + ((round * 17) % 35), vmax: 64, slope: -0.2, hold: 4 }).samples;
+      i = 0; tEnd = next[next.length - 1].t + 1 / 18;
+    };
+    more();
+    this.timer = setInterval(() => {
+      const now = base + ((Date.now() - clock0) / 1000) * speed;
+      for (let n = 0; n < 400; n++) {
+        if (i >= next.length) more();
+        if (next[i].t > now) break;
+        const s = parser.parse(toLine(next[i++], Date.now()));
+        if (s) onSample(s);
+      }
+    }, 50);
+  }
+  send() {}
+  stop() { clearInterval(this.timer); this.state = 'closed'; }
+}

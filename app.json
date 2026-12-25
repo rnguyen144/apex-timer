@@ -1,0 +1,32 @@
+{
+  "expo": {
+    "name": "Apex",
+    "slug": "apex-timer",
+    "version": "1.0.0",
+    "orientation": "default",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0b0d10",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "net.mapache.apex",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "Connects to the GPS board on its own Wi-Fi.",
+        "NSAppTransportSecurity": { "NSAllowsArbitraryLoads": true, "NSAllowsLocalNetworking": true }
+      }
+    },
+    "android": {
+      "package": "net.mapache.apex",
+      "adaptiveIcon": { "backgroundColor": "#0b0d10", "foregroundImage": "./assets/icon-foreground.png" },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": { "favicon": "./assets/favicon.png" },
+    "plugins": [
+      "expo-sharing",
+      "expo-video",
+      ["expo-location", { "locationWhenInUsePermission": "Shows where you are when no GPS board is connected." }],
+      ["expo-camera", { "cameraPermission": "Films your runs.", "microphonePermission": "Records sound with your videos." }],
+      ["expo-image-picker", { "photosPermission": "Adds photos of your car and videos of your runs." }]
+    ]
+  }
+}
