@@ -13,12 +13,13 @@ export class Rng {
 
 export const DEMO_AT: LatLon = [35.0, -117.0];     // empty desert
 
-export interface SimOpts { hz?: number; noiseV?: number; noisePos?: number; seed?: number; slope?: number; phase?: number; vd?: boolean }
+/** noiseC: speed error that lingers for about half a second, as a real receiver's does (measured on the board). */
+export interface SimOpts { hz?: number; noiseV?: number; noiseC?: number; noisePos?: number; seed?: number; slope?: number; phase?: number; vd?: boolean }
 export interface DragTruth { t0: number; timeAtV: (v: number) => number; timeAtD: (d: number) => number; vAtD: (d: number) => number; brakeFrom: (v: number) => { time: number; dist: number } }
 
 /** Standing start, pull to `vmax`, then brake to a stop. Fine 1 ms physics, sampled like the GPS. */
 export function simDrag(o: SimOpts & { power?: number; grip?: number; vmax?: number; hold?: number; t0?: number; ramp?: number } = {}): { samples: Sample[]; truth: DragTruth; vAt: (t: number) => number; end: number } {
-  const { hz = 18, noiseV = 0, noisePos = 0, seed = 1, slope = 0, phase = 0, vd = true, power = 260, grip = 0.95, vmax = 60, hold = 4, t0 = 1000, ramp = 0.12 } = o;
+  const { hz = 18, noiseV = 0, noiseC = 0, noisePos = 0, seed = 1, slope = 0, phase = 0, vd = true, power = 260, grip = 0.95, vmax = 60, hold = 4, t0 = 1000, ramp = 0.12 } = o;
   const rng = new Rng(seed), dt = 0.001, V: number[] = [], D: number[] = [];
   const launch = t0 + hold;
   let v = 0, d = 0, t = t0, phaseN = 0, stopT = 0;
@@ -30,12 +31,14 @@ export function simDrag(o: SimOpts & { power?: number; grip?: number; vmax?: num
     V.push(v); D.push(d);
     const nv = Math.max(0, v + acc * dt); d += ((v + nv) / 2) * dt; v = nv; t += dt;
   }
-  const samples: Sample[] = [];
+  const samples: Sample[] = [], keep = Math.exp(-1 / hz / 0.5);
+  let c = noiseC ? rng.gauss() * noiseC : 0;
   for (let k = 0; ; k++) {
+    if (noiseC) c = c * keep + rng.gauss() * noiseC * Math.sqrt(1 - keep * keep);
     const ts = t0 + phase / hz + k / hz, i = Math.round((ts - t0) / dt);
     if (i >= V.length) break;
     const [lat, lon] = fromLocal(rng.gauss() * noisePos, D[i] + rng.gauss() * noisePos, DEMO_AT[0], DEMO_AT[1]);
-    samples.push({ t: ts, lat, lon, alt: 700 + (D[i] * slope) / 100 + rng.gauss() * noisePos * 0.3, v: Math.abs(V[i] + rng.gauss() * noiseV), hdg: 0,
+    samples.push({ t: ts, lat, lon, alt: 700 + (D[i] * slope) / 100 + rng.gauss() * noisePos * 0.3, v: Math.abs(V[i] + c + rng.gauss() * noiseV), hdg: 0,
                    vd: vd ? (-V[i] * slope) / 100 + rng.gauss() * noiseV : NaN, hacc: 0.8, sacc: 0.08, sats: 16, fix: 3 });
   }
   const top = V.indexOf(V.reduce((a, b) => Math.max(a, b), 0));
@@ -93,7 +96,7 @@ export function simLaps(o: SimOpts & { laps?: number; pace?: number[]; t0?: numb
 
 /** A Sample as the Apex firmware would send it. */
 export function toLine(s: Sample, utc = 0): string {
-  return `G,${Math.round(s.t * 1e6) % 4294967296},${Math.round((s.t % 604800) * 1000)},${s.fix},${s.sats},${s.lat.toFixed(7)},${s.lon.toFixed(7)},${s.alt.toFixed(2)},${s.v.toFixed(3)},${s.hdg.toFixed(2)},${Number.isNaN(s.vd) ? '' : s.vd.toFixed(3)},${s.hacc.toFixed(2)},1.20,${s.sacc.toFixed(3)},1.10,${utc}`;
+  return `G,${Math.round(s.t * 1e6) % 4294967296},${Math.round((s.t % 604800) * 1000)},${s.fix},${s.sats},${s.lat.toFixed(7)},${s.lon.toFixed(7)},${s.alt.toFixed(2)},${s.v.toFixed(3)},${s.hdg.toFixed(2)},${Number.isNaN(s.vd) ? '' : s.vd.toFixed(3)},${s.hacc.toFixed(2)},1.20,${s.sacc.toFixed(3)},1.10,${utc},${(s.vn ?? s.v * Math.cos((s.hdg * Math.PI) / 180)).toFixed(3)},${(s.ve ?? s.v * Math.sin((s.hdg * Math.PI) / 180)).toFixed(3)},1`;
 }
 
 /** Any mounting: turned by yaw, pitch and roll (deg). Rows are the car's axes seen from the sensor. */
@@ -101,18 +104,18 @@ export function mounting(yaw: number, pitch: number, roll: number): M3 {
   const [y, p, r] = [yaw, pitch, roll].map((x) => (x * Math.PI) / 180), [cy, sy, cp, sp, cr, sr] = [Math.cos(y), Math.sin(y), Math.cos(p), Math.sin(p), Math.cos(r), Math.sin(r)];
   return [[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr], [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr], [-sp, cp * sr, cp * cr]];
 }
-export interface ImuSim { R?: M3; seed?: number; bias?: V3; gyro?: V3; noise?: number; idle?: number; squat?: number; slope?: number }
+export interface ImuSim { R?: M3; seed?: number; bias?: V3; gyro?: V3; noise?: number; idle?: number; squat?: number; slope?: number; /** road steepness in % at a time, on top of slope */ road?: (t: number) => number; /** size error of the readings */ scale?: number }
 /** What the motion sensor feels on a drive with speed v(t) and compass heading h(t), 94 times a second. */
 export function simImu(v: (t: number) => number, h: (t: number) => number, a: number, b: number, o: ImuSim = {}): Imu[] {
-  const { R = mounting(0, 0, 0), seed = 7, bias = [0.05, -0.08, 0.06], gyro = [-0.07, 0.16, 0.03], noise = 0.12, idle = 0.04, squat = 0.0025, slope = 0 } = o;
+  const { R = mounting(0, 0, 0), seed = 7, bias = [0.05, -0.08, 0.06], gyro = [-0.07, 0.16, 0.03], noise = 0.12, idle = 0.04, squat = 0.0025, slope = 0, road = () => 0, scale = 1 } = o;
   const rng = new Rng(seed), out: Imu[] = [], e = 0.005;
-  let pitch = 0;
+  let pitch = 0, body = 0;
   for (let t = a; t <= b; t += 0.01065) {
     const s = v(t), f = (v(t + e) - v(t - e)) / (2 * e), dh = ((h(t + e) - h(t - e) + 540) % 360) - 180, w = (-dh / (2 * e)) * (Math.PI / 180);
-    const p0 = pitch; pitch += (squat * f - pitch) * 0.1;                    // the nose lifts a little under power
+    const p0 = t === a ? road(t) / 100 : pitch; body += (squat * f - body) * 0.1; pitch = body + road(t) / 100;                    // the nose lifts a little under power
     const k = s < 0.05 ? idle : idle + noise * Math.min(1, s / 10), g3 = () => rng.gauss() * k;
     const c: V3 = [f + G * (pitch + slope / 100) + g3(), s * w + g3(), G + g3()], q: V3 = [rng.gauss() * k * 2, (-(pitch - p0) / 0.01065) * (180 / Math.PI) + rng.gauss() * k * 2, (w * 180) / Math.PI + rng.gauss() * k * 2];
-    const turn = (x: V3, y: V3): V3 => [0, 1, 2].map((i) => R[0][i] * x[0] + R[1][i] * x[1] + R[2][i] * x[2] + y[i]) as V3;
+    const turn = (x: V3, y: V3): V3 => [0, 1, 2].map((i) => scale * (R[0][i] * x[0] + R[1][i] * x[1] + R[2][i] * x[2]) + y[i]) as V3;
     out.push({ t, a: turn(c, bias), g: turn(q, gyro) });
   }
   return out;

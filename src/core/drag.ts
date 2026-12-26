@@ -37,7 +37,7 @@ function launchTime(s: readonly Sample[], still: number): { i: number; t0: numbe
   for (let i = still; i >= 0 && s[still].t - s[i].t < 1.5; i--) if (s[i].v < STILL) calm.push(s[i].v);
   calm.sort((a, b) => a - b);
   // with the motion sensor the trace is fine and exactly zero until the car moves: nothing to guess
-  if (still && s[still].t - s[still - 1].t < 0.03) { let i = still; while (i > 0 && s[i].v > 0.02) i--; return { i, t0: s[i].t }; }
+  if (still && s[still].t - s[still - 1].t < 0.03) { let i = still; while (i > 0 && s[i].v > 0) i--; return { i, t0: s[i].t }; }
   const thr = Math.max(0.15, Math.min(STILL, 3 * calm[calm.length >> 1]));
   let i = still;
   while (i > 0 && s[i].v >= thr) i--;

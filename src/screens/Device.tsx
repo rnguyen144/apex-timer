@@ -5,9 +5,10 @@ import { db } from '../io/db';
 import { tileStats } from '../io/tiles';
 import { orbits } from '../io/orbits';
 import { BOARD_URL } from '../io/address';
+import { readText, shareText, writeText } from '../io/files';
 import { attempt, Btn, C, Card, Field, Page, Row, say, Stat, T, Toggle, useTick } from '../ui/kit';
 import { D, DU, gpsLine, S, SU } from '../ui/parts';
-import type { SourceKind } from '../io/sources';
+import { BoardSource, type SourceKind } from '../io/sources';
 
 const KINDS: [SourceKind, string, string][] = [
   ['board', 'Apex GPS board', 'Join the Wi-Fi network "Apex" (password apextimer1) in the phone\'s settings first. If the phone says it has no internet, stay connected.'],
@@ -44,6 +45,7 @@ export function DeviceScreen() {
         <Card title="Board">
           <Text style={T.body}>Firmware {st.fw || 'unknown'}, set to {st.gpsHz || '--'} Hz{st.gnss ? `, ${st.gnss === 'gps_only' ? 'GPS satellites only' : st.gnss === 'gps_galileo' ? 'GPS and Galileo' : 'all satellites'}` : ''}</Text>
           {st.sky ? <Text style={T.dim}>Hears {st.sky.seen} satellites, uses {st.sky.used}. Strongest signal {st.sky.best || '--'} dB-Hz (good is 35 or more).</Text> : null}
+          {s instanceof BoardSource && s.corrected !== null && l && l.fix >= 3 ? <Text style={T.dim}>{s.corrected ? 'Uses correction signals from WAAS satellites.' : 'No correction signals (WAAS) right now. They come from satellites low in the sky, so a clear view helps.'}</Text> : null}
           {st.dropKB > 0 ? <Text style={{ color: C.warn }}>Weak Wi-Fi: {st.dropKB} kB/s lost</Text> : null}
           <Row style={{ marginVertical: 10 }}>
             <Btn small title="Fast, 18 Hz" kind={st.gpsHz >= 18 ? 'on' : 'plain'} onPress={() => s.send('F')} />
@@ -55,6 +57,7 @@ export function DeviceScreen() {
         </Card>
       ) : null}
       {s?.kind === 'board' && st ? <MotionCard /> : null}
+      <RawCard />
       <OrbitCard />
       <Card title="Board address">
         <Field label="WebSocket address" value={url} onChange={setUrl} />
@@ -88,6 +91,25 @@ function MotionCard() {
       </Row> : null}
       {imu && imu !== 'none' ? <Toggle label="Use the motion sensor" sub="Fix the board firmly in the car. If you move it, it learns again by itself." value={on} onChange={(x) => db.set({ imu: x })} /> : null}
       {on && m.levelled ? <Btn small title="Learn again" style={{ alignSelf: 'flex-start', marginTop: 8 }} onPress={() => e.forgetMount()} /> : null}
+    </Card>
+  );
+}
+
+const RAW = 'raw_last.txt';
+/** Everything the board sends, in a file: for finding out what went wrong, or how good it could be. */
+function RawCard() {
+  const e = engine, on = !Number.isNaN(e.rawSecs), board = e.source?.kind === 'board', [kept, setKept] = React.useState(() => !!readText(RAW));
+  const share = (t: string | null) => attempt('Could not share the file', async () => { if (t) await shareText(`apex_raw_${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}.txt`, t, 'text/plain'); });
+  const stop = () => { const t = e.stopRaw(); if (!t) return; try { writeText(RAW, t); setKept(true); } catch {} void share(t); };
+  if (!board && !on && !kept) return null;
+  return (
+    <Card title="Raw recording">
+      <Text style={[T.dim, { marginBottom: 8 }]}>Saves everything the board sends, up to half an hour, to check and tune the accuracy on a PC. The file shows where you were.</Text>
+      {on ? <Text style={[T.body, { marginBottom: 8 }]}>Recording: {Math.floor(e.rawSecs / 60)}:{String(Math.floor(e.rawSecs % 60)).padStart(2, '0')}</Text> : null}
+      <Row>
+        {on ? <Btn small kind="bad" title="Stop and share" onPress={stop} /> : board ? <Btn small title="Start recording" onPress={() => e.startRaw()} /> : null}
+        {!on && kept ? <Btn small title="Share the last one" onPress={() => share(readText(RAW))} /> : null}
+      </Row>
     </Card>
   );
 }

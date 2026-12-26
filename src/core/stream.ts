@@ -1,5 +1,6 @@
 // GPS board line protocol -> Sample. Understands two firmwares:
 //   XIAO-C6-Apex      G,t_us,itow_ms,fix,sats,lat,lon,alt,speed,heading,vel_down,hacc,vacc,sacc,pdop,utc_ms
+//                       and from firmware 1.3  ,vel_north,vel_east,corrected
 //                     I,t_us,ax,ay,az,gx,gy,gz     the motion sensor, from firmware 1.2
 //   XIAO-C6-GPS-IMU   GPS,t_us,itow_ms,fix,sats,lat,lon,alt,speed,heading,hacc,vacc,sacc,pdop
 import type { Sample } from './types.ts';
@@ -23,6 +24,8 @@ export class GpsParser {
   private last = -Infinity;
   /** UTC ms of the newest fix, 0 when unknown. */
   utcMs = 0;
+  /** The newest fix uses correction signals (WAAS and the like); null when the firmware doesn't say. */
+  corrected: boolean | null = null;
   /** Board clock (micros) of the newest line. */
   us = 0;
 
@@ -46,7 +49,8 @@ export class GpsParser {
     }
     this.last = t; this.us = us;
     this.utcMs = neu && x[14] > 0 ? x[14] : 0;
-    return { t, lat, lon, alt, v, hdg, vd: Number.isFinite(vd) ? vd : NaN, hacc, sacc, sats, fix };
+    this.corrected = neu && Number.isFinite(x[17]) ? x[17] > 0 : null;
+    return { t, lat, lon, alt, v, hdg, vd: Number.isFinite(vd) ? vd : NaN, ...(neu && Number.isFinite(x[15]) && Number.isFinite(x[16]) ? { vn: x[15], ve: x[16] } : {}), hacc, sacc, sats, fix };
   }
 }
 

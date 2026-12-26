@@ -39,10 +39,36 @@ test('driving off is followed within a second, stopping holds again', () => {
   run(go.slice(0, Math.round(1.2 * HZ)), f, tr);
   assert.ok(!f.still, 'moving after 1.2 s');
   const r = run(go.slice(Math.round(1.2 * HZ)), f, tr);
-  assert.ok(distM(r.f.at!, [go.at(-1)!.lat, go.at(-1)!.lon]) < 1e-6, 'no lag while moving');
+  assert.ok(distM(r.f.at!, [go.at(-1)!.lat, go.at(-1)!.lon]) < 0.5, 'back on the GPS place after 20 s of driving');
+  // on the way there it never jumps: every step is what the speed says, plus a pull too small to notice
+  for (let i = 1; i < r.seen.length; i++) { const v = go[Math.round(1.2 * HZ) + i].v; assert.ok(distM(r.seen[i - 1], r.seen[i]) < (v * 1.35 + 0.3) / HZ, `step ${i}`); }
   assert.ok(distM(from, f.at!) > 200);
   run(Array.from({ length: 5 * HZ }, (_, i) => at(t + (i + 1) / HZ, 0, n + gauss(), 0.1)), f, tr);
   assert.ok(f.still);
+});
+
+test('walking shows within a couple of feet, though the GPS wanders and its speed is noisy', () => {
+  // error sizes measured on the board by a window: speed 0.1 m/s lasting 0.6 s, place 2 m lasting a minute
+  const far: number[] = [], back: number[] = [], raw: number[] = []; let stirred = 0;
+  for (let k = 0; k < 40; k++) for (const sensor of [true, false]) {
+    seed = 1000 + k * 77;
+    const f = new StillFilter(), x = [0, 0], off = [0, 0], e = [0, 0], a = Math.exp(-0.1 / 0.6), b = Math.exp(-0.1 / 60);
+    let from: LatLon | null = null, first = NaN, r0: LatLon | null = null;
+    for (let i = 0; i < 900; i++) {
+      const t = i / 10, walks = t >= 50, tv = walks ? [[0, 1.3], [1.3, 0], [0, -1.3], [-1.3, 0]][Math.floor((t - 50) / 10)] : [0, 0];
+      for (const j of [0, 1]) { x[j] += tv[j] / 10; e[j] = e[j] * a + gauss() * 0.1 * Math.sqrt(1 - a * a); off[j] = off[j] * b + gauss() * 2 * Math.sqrt(1 - b * b); }
+      const ve = tv[0] + e[0], vn = tv[1] + e[1], s = at(5000 + t, x[0] + off[0], x[1] + off[1], Math.hypot(ve, vn), { ve, vn, sacc: 0.18 });
+      const was = f.at; f.feed(s, sensor && !walks, sensor && walks);
+      if (!walks && sensor && i > 20) assert.equal(distM(was!, f.at!), 0, 'held while standing');
+      if (!walks && t > 5 && !f.still) { stirred++; }
+      if (walks) { from ??= was; r0 ??= [s.lat, s.lon]; if (sensor && Number.isNaN(first) && distM(from!, f.at!) > 0.05) first = x[1]; }
+      if (i === 899 && sensor) { back.push(distM(from!, f.at!)); raw.push(distM(r0!, [s.lat, s.lon])); }
+    }
+    if (sensor) far.push(first);
+  }
+  const med = (q: number[]) => q.sort((p, y) => p - y)[q.length >> 1];
+  console.log(`   first shown after ${med(far).toFixed(2)} m, at worst ${Math.max(...far).toFixed(2)} m; a 52 m round trip ends ${med(back).toFixed(1)} m from its start (GPS place alone ${med(raw).toFixed(1)} m)`);
+  assert.ok(Math.max(...far) < 1); assert.ok(med(back) < med(raw)); assert.ok(stirred / (80 * 450) < 0.03, `${stirred}`);
 });
 
 test('a held place that turns out wrong is given up', () => {

@@ -39,6 +39,8 @@ export class Mount {
   /** Nothing moves: the sensor says so by itself, without GPS. */
   still = false;
   yawStd = NaN;                        // deg
+  /** How much the last second shook, m/s2: walking with the board gives 1 or more, a parked car 0.5 at most. */
+  shake = 0;
   onReset: () => void = () => {};
   private s: MountState = { g: [0, 0, 0], n: 0, y: new Array(9).fill(0), pairs: 0 };
   private rest: V3 = [0, 0, 0];         // what it felt while still
@@ -59,7 +61,7 @@ export class Mount {
   get progress() { return this.ready ? 1 : Math.min(0.99, 0.1 * Math.min(1, this.s.n / ZERO_S) + 0.9 * Math.min(this.s.pairs / MIN_PAIRS, Number.isFinite(this.yawStd) ? (YAW_OK / this.yawStd) ** 2 : 0)); }
   forget() { this.s = { g: [0, 0, 0], n: 0, y: new Array(9).fill(0), pairs: 0 }; this.off = 0; this.solve(); this.onReset(); }
   /** The clock jumped: what is stored of the last second is no use. */
-  restart() { this.block = []; this.buf = []; this.gps = []; this.evalAt = -Infinity; this.still = false; }
+  restart() { this.block = []; this.buf = []; this.gps = []; this.evalAt = -Infinity; this.still = false; this.shake = 0; }
 
   feedImu(x: Imu) {
     const last = this.buf[this.buf.length - 1];
@@ -90,6 +92,7 @@ export class Mount {
       for (const q of b) { va += (q.a[i] - m[i]) ** 2; vw += (q.g[i] - w[i]) ** 2; }
       sa = Math.max(sa, Math.sqrt(va / n)); sw = Math.max(sw, Math.sqrt(vw / n));
     }
+    this.shake = sa;
     const gps = this.gps[this.gps.length - 1], t = b[n - 1].t, known = gps && gps.ok && t - gps.t < 2;
     // The engine shakes a stopped car, so a GPS that says "stopped" allows more. A GPS that says "moving" is
     // believed when it is sure: beside a building it reports a metre a second for a parked car, but unsure.

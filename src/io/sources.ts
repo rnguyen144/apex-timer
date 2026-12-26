@@ -24,6 +24,9 @@ export class BoardSource implements Source {
   private stopped = false;
   private timers: ReturnType<typeof setTimeout>[] = [];
   private lastMsg = 0;
+  /** Every line as it came, for a raw recording. */
+  onLine: ((l: string) => void) | null = null;
+  get corrected() { return this.parser.corrected; }
   private tries = 0;
   private parser = new GpsParser();
   constructor(private url: string, private onSample: OnSample, private onImu: OnImu, private onOpen: () => void) { this.open(); }
@@ -55,6 +58,7 @@ export class BoardSource implements Source {
       if (ended || this.stopped || typeof e.data !== 'string') return;
       this.lastMsg = Date.now();
       split.feed(e.data, (l) => {
+        this.onLine?.(l);
         if (l.startsWith('#')) parseStatus(l, this.status);
         else if (l[0] === 'I') { const i = parseImu(l); if (i) this.onImu(i.us, i.a, i.g); }
         else { const s = this.parser.parse(l); if (s) this.onSample(s, this.parser.us); }

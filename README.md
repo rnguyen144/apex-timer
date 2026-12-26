@@ -77,16 +77,22 @@ board is mounted is learned by comparing the two (`src/core/mount.ts`, after the
 worked out once more with the readings on both sides of every moment, and with the GPS delay that makes both agree. If they
 don't agree, the GPS alone is used. The timeslip shows what the GPS alone would have said.
 
-On **simulated** runs with noise, slope, squat, a crooked mounting and an unknown GPS delay (rms error, no rollout, 18 Hz):
+When the nose rises, by squatting or on a slope, gravity looks like acceleration to the sensor. The gyro feels it rise, so that is
+taken off. GPS speed errors last about half a second (measured on the board), so readings close together count as one.
+
+On **simulated** runs with such errors, slope, squat, a crooked mounting and an unknown GPS delay (rms error, 18 Hz):
 
 | | GPS alone | With sensor |
 |---|---|---|
-| 0-60 mph | 50 ms | 15 ms |
-| 60-130 mph | 10 ms | 3 ms |
-| 1/4 mile | 69 ms | 21 ms |
-| 60-0 mph | 5 ms | 3 ms |
+| 0-60 mph, 1 ft rollout | 16 ms | 6 ms |
+| 0-60 mph, no rollout | 59 ms | 8 ms |
+| 60-130 mph | 20 ms | 9 ms |
+| 1/4 mile, no rollout | 91 ms | 6 ms |
 
-These launches are harder than those above. 0-60 comes out about 10 ms short on average: a launch is noticed once it can be told from engine shake.
+Hills that change during the run make the times without rollout less sure (about 15 ms).
+
+On the map the place follows the speed, and the GPS position pulls it straight gently. Standing still it is held; it lets go once the
+speed adds up to about a foot of real movement, sooner when the sensor feels steps.
 
 **Real:** lying still by a window, the GPS wandered 36 m in a minute and claimed up to 3.1 m/s; with the sensor the app shows
 0 m and 0 m/s (`test/still-real.txt`). A real drive hasn't been tried yet.
@@ -99,6 +105,12 @@ Orbits come from the German mapping agency BKG, free and without an account, and
 (`src/core/orbits.ts`). Tried with the receiver's memory wiped, by a window with very weak signals (mostly under 25 dB-Hz): with fresh
 data a 3D fix after 32 s in one try and none within 75 s in another; without data none in five tries of 60 to 90 s. Not yet tried outside.
 From a PC: `node --no-warnings tools/orbits.mjs COM3`.
+
+### Raw recordings
+
+**GPS device > Raw recording** saves everything the board sends and shares the file. On the PC,
+`node --no-warnings tools/replay.ts <file>` runs it through the same code: fix quality, what the map did, how the mounting was
+learned, and every run with and without the sensor. The file shows where you were, so don't commit one.
 
 ## Tests
 

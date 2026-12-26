@@ -7,6 +7,7 @@ export interface Sample {
   v: number;       // ground speed, m/s (Doppler)
   hdg: number;     // heading of motion, deg
   vd: number;      // vertical speed, m/s, positive DOWN; NaN when the source doesn't send it
+  vn?: number; ve?: number;   // speed north and east, m/s, with sign; only live, from firmware 1.3
   hacc: number;    // m
   sacc: number;    // m/s
   sats: number;

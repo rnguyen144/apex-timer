@@ -72,6 +72,23 @@ test('runs: closer to the truth than GPS alone', () => {
   }
 });
 
+test('with errors like a real receiver\'s: lingering speed error, squat, hills, a sensor that reads 1 % high', () => {
+  for (const [name, o, lim] of [['flat road', {}, 0.012], ['hills', { hill: 1.5 }, 0.025], ['soft springs', { squat: 0.006 }, 0.012], ['weak GPS', { c: 0.12 }, 0.016], ['1 % too much', { scale: 1.01 }, 0.012]] as [string, { hill?: number; squat?: number; c?: number; scale?: number }, number][]) {
+    const e0: number[] = [], e1: number[] = [], r0: number[] = [], r1: number[] = [];
+    for (let k = 0; k < 30; k++) {
+      const rng = new Rng(k + 1), late = 0.03 + rng.next() * 0.06, c = o.c ?? 0.06, sim = simDrag({ hz: 10, seed: k + 1, phase: rng.next(), noiseV: 0.03, noiseC: c, noisePos: 0.4, vmax: 30, slope: rng.next() * 2 - 0.8, ramp: 0.05 + rng.next() * 0.5, grip: 0.4 + rng.next() * 0.6 });
+      sim.samples.forEach((s) => { s.sacc = c * 1.8; });
+      const R = mounting(rng.next() * 360, rng.next() * 60 - 30, rng.next() * 60 - 30), imu = simImu(sim.vAt, () => 0, 1000, sim.end, { R, seed: k + 1, ...(o.squat ? { squat: o.squat } : {}), scale: o.scale, road: o.hill ? (t) => o.hill! * Math.sin((t - 1000) / 3 + k) : undefined }).map((x) => ({ ...x, t: x.t - late + LATENCY }));
+      const pulls: Pull[] = [], det = new RunDetector((p) => pulls.push(p)); sim.samples.forEach((s) => det.feed(s)); det.finish();
+      const p = pulls.find((x) => !x.brake)!, r = refine(p.samples, imu, R, LATENCY); assert.ok(r, `${name} ${k} used`);
+      const of = (s: Sample[], rollout: boolean) => analyze(s, STANDARD_TESTS, { rollout }).find((x) => x.testId === '0-60')!.time, tr = sim.truth.timeAtV(60 * MPH), ft = sim.truth.timeAtD(0.3048);
+      e0.push(of(p.samples, false) - tr); e1.push(of(r!.samples, false) - tr); r0.push(of(p.samples, true) - tr + ft); r1.push(of(r!.samples, true) - tr + ft);
+    }
+    console.log(`   ${name}: 0-60 GPS ${ms(rms(e0))} ms, with sensor ${ms(rms(e1))} ms; with rollout ${ms(rms(r0))} / ${ms(rms(r1))} ms`);
+    assert.ok(rms(e1) < lim, name); assert.ok(rms(r1) < 0.012 && rms(r1) < 0.75 * rms(r0), name);
+  }
+});
+
 test('braking runs', () => {
   const eg: number[] = [], ef: number[] = [];
   for (let k = 0; k < 30; k++) {

@@ -19,6 +19,7 @@ import { BoardSource, DemoSource, PhoneSource, type Source, type SourceKind } fr
 
 export const FREE: Track = { id: '', name: 'Free drive', closed: true, start: makeGate(0, 0, 0, 1), finish: null, sectors: [] };
 const IMU_KEEP = 200;       // s of motion readings kept, for the longest run
+const RAW_MAX = 220000;     // lines of a raw recording: over half an hour, some 13 MB
 const BEST_ERROR = 1.5;    // m: what the receiver's data sheet promises under open sky
 
 class Engine {
@@ -46,6 +47,9 @@ class Engine {
   private imuAt = 0;                // phone clock, ms
   private mountSaved = 0;
   private aiding = false;
+  // raw recording: what the board sent, line by line, for working out later what the app should have made of it
+  private raw: string[] | null = null;
+  private rawFrom = 0;
   private fixT = NaN;               // newest sample with a position
   private lapId = '';
   private lapSaved = 0;
@@ -61,6 +65,23 @@ class Engine {
     this.source = kind === 'board' ? new BoardSource(db.settings.url, on, (us, a, g) => this.onImu(us, a, g), () => { void this.aid(); }) : kind === 'phone' ? new PhoneSource(on) : new DemoSource(kind, on);
     if (kind === 'demo-lap' && !db.tracks.some((t) => t.id === 'demo')) db.saveTrack(simLaps({ pace: [1] }).track);
     if (kind === 'demo-lap') db.set({ trackId: 'demo' });
+  }
+  get rawSecs() { return this.raw ? (Date.now() - this.rawFrom) / 1000 : NaN; }
+  startRaw() {
+    const s = this.source;
+    if (!(s instanceof BoardSource)) return;
+    // what the app knew at the start belongs to it: without that, a replay would have to learn the mounting first
+    const raw = this.raw = [`# apex-raw 1 mount=${JSON.stringify(this.nav.mount.state)} latency=${this.nav.latency.toFixed(4)}`];
+    this.rawFrom = Date.now();
+    s.onLine = (l) => { if (raw.length < RAW_MAX) raw.push(l); };
+    s.send('h');
+  }
+  /** The recording, ready to share; '' when there is none. */
+  stopRaw(): string {
+    if (this.source instanceof BoardSource) this.source.onLine = null;
+    const t = this.raw?.join('\n') ?? '';
+    this.raw = null;
+    return t;
   }
   disconnect() { if (this.lap) this.stopLaps(); this.det.finish(); this.source?.stop(); this.source = null; this.det.reset(); }
   get fresh() { return !!this.last && Date.now() - this.lastAt < 1500; }
@@ -118,7 +139,7 @@ class Engine {
   /** One finished run (or the part driven so far) with the motion sensor worked in; null = GPS alone. */
   private refined(s: Sample[]): Refined | null {
     if (!db.settings.imu || !this.nav.mount.ready || !this.imu.length || s.length < 8) return null;
-    try { return refine(s, this.imu, this.nav.mount.R, this.nav.latency); } catch (e: any) { this.error = String(e?.message ?? e); return null; }
+    try { return refine(s, this.imu, this.nav.mount.R, this.nav.latency, this.nav.mount.bias); } catch (e: any) { this.error = String(e?.message ?? e); return null; }
   }
   get good() { return this.fresh && this.last!.fix >= 3 && this.last!.sacc <= 0.5; }
 
@@ -132,7 +153,7 @@ class Engine {
       this.nav.feedGps(s);
       if (this.imuOn) {
         this.saveMount();
-        if (this.nav.still) s = { ...s, v: 0, vd: Number.isNaN(s.vd) ? NaN : 0 };         // the sensor knows better than a wandering GPS
+        if (this.nav.still) s = { ...s, v: 0, vn: 0, ve: 0, vd: Number.isNaN(s.vd) ? NaN : 0 };         // the sensor knows better than a wandering GPS
         else if (s.fix < 3) s = this.nav.bridge(s) ?? s;
       }
     }
@@ -144,7 +165,7 @@ class Engine {
     this.times.push(s.t);
     while (s.t - this.times[0] > 2) this.times.shift();
     this.hz = this.times.length > 2 ? (this.times.length - 1) / (s.t - this.times[0]) : 0;
-    this.pos.feed(s, this.imuOn && this.nav.still);
+    this.pos.feed(s, this.imuOn && this.nav.still, this.imuOn && this.nav.mount.shake > 0.7);
     if (s.fix >= 1) {
       if (s.t - this.fixT > 3) this.trail.gap();
       this.fixT = s.t;
