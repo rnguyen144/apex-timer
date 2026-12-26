@@ -67,7 +67,7 @@ function Detail({ r }: { r: LapRec }) {
           {r.laps.filter((l) => l.sectors.length).map((l) => <TableRow key={l.n} cells={[String(l.n), ...l.sectors.map((x, i) => <Text key={i} style={{ fontVariant: ['tabular-nums'], fontWeight: '600', color: th && x <= th.sectors[i] + 1e-9 ? C.good : C.text }}>{x.toFixed(2)}</Text>)]} />)}
         </Card>
       ) : null}
-      <Card title={lap ? `Lap ${lap.n}, ${lapTime(lap.time)}, ${longDist(lap.dist)}` : 'Whole drive'} right={<Btn small title="Replay" onPress={() => nav.push('Replay', <ReplayScreen items={[{ label: lap ? `Lap ${lap.n}` : r.track.name, color: SERIES[0], samples: s, t0: s[0].t, t1: s[s.length - 1].t }]} />)} />}>
+      <Card title={lap ? `Lap ${lap.n}, ${lapTime(lap.time)}, ${longDist(lap.dist)}` : 'Whole drive'} right={<Btn small title="Replay" onPress={() => nav.push('Replay', <ReplayScreen items={[{ label: lap ? `Lap ${lap.n}` : r.track.name, color: SERIES[0], samples: s, t0: s[0].t, t1: s[s.length - 1].t, rec: r }]} />)} />}>
       </Card>
       <DataView key={r.id + show} kind={r.auto ? 'drive' : 'lap'} samples={s} ch={r.ch} {...carOf(r)} gates={gates} mapKey={r.id + show} />
       <Card title="Grip"><GCircle traces={gg} /></Card>

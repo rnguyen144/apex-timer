@@ -42,9 +42,11 @@ test('dyno pulls: right gear, plausible peak', () => {
 
 test('derived channels', () => {
   const r = simDrag({ power: 180 }), c = drive(r.vAt, r.samples[0].t, r.end), ids = channelsOf(r.samples, c, { ...car, gears: [7.55, 5, 3.62] }).map((x) => x.id);
-  for (const id of ['speed', 'glon', 'power', 'rpm', 'gear', 'torque', 'boost', 'afr', 'economy', 'coolant']) assert.ok(ids.includes(id), id);
+  for (const id of ['speed', 'glon', 'power', 'rpm', 'gear', 'torque', 'afr', 'economy', 'coolant']) assert.ok(ids.includes(id), id);
   assert.equal(new Set(ids).size, ids.length);
-  const b = channelsOf(r.samples, c, car).find((x) => x.id === 'boost')!; assert.ok(Math.max(...b.v) < 5 && Math.min(...b.v) < -40);
+  // boost only for cars that have it
+  assert.ok(!ids.includes('boost'));
+  const blown = { ...c, map: { ...c.map, v: c.map.v.map((x) => x * 1.6) } }, b = channelsOf(r.samples, blown, car).find((x) => x.id === 'boost')!; assert.ok(Math.max(...b.v) > 50);
 });
 
 test('range of a part', () => {

@@ -6,9 +6,10 @@ import { useVideoPlayer, VideoView } from 'expo-video';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { engine } from '../engine';
 import { db, newId } from '../io/db';
-import { fileUri, keepFile, pickVideo, shareText, shareUri } from '../io/files';
+import { fileUri, keepFile, openPart, pickVideo, shareText, shareUri } from '../io/files';
 import { carLine, fileName, overlayAt, toAss, type Overlay } from '../core/export';
 import { bounds, worldPx } from '../core/geo';
+import { match, telemetry } from '../core/gopro';
 import { prepareAccel } from '../core/drag';
 import { gForces, sampleAt } from '../core/trace';
 import { lapTime, signed, speedUnit } from '../core/units';
@@ -140,6 +141,7 @@ function Player({ r, clip }: { r: Rec; clip: Clip }) {
         <Btn small title="Go to start" onPress={() => seek(mark - 2 - toT(0))} />
       </Row>
       <Card title="Line the numbers up with the picture" style={{ marginTop: 12 }}>
+        {clip.auto ? <Text style={{ color: C.good, marginBottom: 10 }}>Lined up by the camera's own {clip.auto === 'gps' ? 'GPS' : 'motion sensor'}. Only change it if it looks off.</Text> : null}
         <Text style={[T.dim, { marginBottom: 10 }]}>Pause at the moment {r.kind === 'drag' ? (r.brake ? 'the brakes go on' : 'the car starts to move') : 'the car crosses the line to start lap 1'}, then tap the first button. Fine-tune with the others.</Text>
         <Row>
           <Btn title={r.kind === 'drag' ? 'It starts here' : 'Lap 1 starts here'} kind="on" onPress={() => setOff(Math.round((mark + r.wallOff - clip.startWall - x) * 1000) / 1000)} />
@@ -160,28 +162,47 @@ function Player({ r, clip }: { r: Rec; clip: Clip }) {
 }
 
 /** Pick a video from elsewhere (GoPro, DJI, another phone) and tie it to a recording. */
-async function addVideo(r: Rec, from: 'photos' | 'files') {
+async function addVideo(r: Rec, from: 'photos' | 'files', tell: (s: string) => void) {
+  tell('Copying the video');
   const uri = await pickVideo(from);
   if (!uri) return false;
   const name = await keepFile(uri, `vid_${newId()}.${(/\.(\w{2,4})(\?|$)/.exec(uri)?.[1] ?? 'mp4').toLowerCase()}`);
-  // the camera's clock is unknown: begin with the video at the start of the recording
-  const clip: Clip = { uri: name, startWall: r.samples[0].t + r.wallOff, offset: 0, dur: 0 };
-  db.save({ ...r, video: clip }); db.clips.push({ ...clip, startWall: 0 }); db.addClipList();
+  // a GoPro says itself where it was and how it moved; for others the clock is unknown: begin at the start of the recording
+  const found = await lineUp(name, r, tell);
+  const clip: Clip = found ?? { uri: name, startWall: r.samples[0].t + r.wallOff, offset: 0, dur: 0 };
+  db.save({ ...r, video: clip });
+  if (found) db.addClip(clip); else { db.clips.push({ ...clip, startWall: 0 }); db.addClipList(); }      // now its time is known, so it also belongs to the other runs it shows
   return true;
 }
 
+/** null = to be lined up by hand. */
+async function lineUp(name: string, r: Rec, tell: (s: string) => void): Promise<Clip | null> {
+  try {
+    tell('Reading the camera data');
+    const f = await openPart(name);
+    try {
+      const tm = await telemetry(f.read, f.size, (k) => tell(`Reading the camera data ${Math.round(k * 100)}%`));
+      if (!tm) return null;
+      tell('Lining it up'); await new Promise((d) => setTimeout(d, 30));
+      const m = match(tm, r.samples, r.wallOff);
+      if (!m) say('Line this one up by hand', 'The camera data in this video doesn\'t clearly match this recording. Is it the right one?');
+      return m && { uri: name, startWall: m.at + r.wallOff, offset: 0, dur: tm.dur, auto: m.by };
+    } finally { f.close(); }
+  } catch { return null; }          // lining up by hand always works
+}
+
 export function VideoCard({ r }: { r: Rec }) {
-  const nav = useNav(), [busy, setBusy] = useState(false);
-  const add = (from: 'photos' | 'files') => attempt('Could not add the video', async () => { setBusy(true); try { if (await addVideo(r, from)) nav.push('Video', <PlayScreen id={r.id} />); } finally { setBusy(false); } });
+  const nav = useNav(), [busy, setBusy] = useState('');
+  const add = (from: 'photos' | 'files') => attempt('Could not add the video', async () => { setBusy('Opening'); try { if (await addVideo(r, from, setBusy)) nav.push('Video', <PlayScreen id={r.id} />); } finally { setBusy(''); } });
   return (
     <Card title="Video">
       {r.video ? <Row>
         <Btn title="Watch with overlay" kind="main" onPress={() => nav.push('Video', <PlayScreen id={r.id} />)} />
         <Btn small title="Unlink" onPress={() => db.save({ ...r, video: undefined })} />
       </Row> : <>
-        <Row><Btn small disabled={busy} title={busy ? 'Copying the video' : 'Add from photos'} onPress={() => add('photos')} /><Btn small disabled={busy} title="Add from files" onPress={() => add('files')} />
+        <Row><Btn small disabled={!!busy} title={busy || 'Add from photos'} onPress={() => add('photos')} /><Btn small disabled={!!busy} title="Add from files" onPress={() => add('files')} />
           {db.clips.length ? <Btn small title="Use one from the app" onPress={() => nav.push('Videos', <ClipsScreen r={r} />)} /> : null}</Row>
-        <Text style={[T.dim, { marginTop: 8 }]}>Works with video from this phone, a GoPro, a DJI or any other camera.</Text>
+        <Text style={[T.dim, { marginTop: 8 }]}>Any camera works. GoPro videos line up by themselves when added from files, straight from the camera: the app reads the GPS and motion data inside them.</Text>
       </>}
     </Card>
   );
@@ -191,7 +212,7 @@ export function VideoCard({ r }: { r: Rec }) {
 export function ClipsScreen({ r }: { r?: Rec }) {
   useDb();
   const nav = useNav();
-  if (!db.clips.length) return <Empty text="No videos yet. Film from the Drag or Laps screen, or add one to a recording." />;
+  if (!db.clips.length) return <Empty text="No videos yet. Film from the Live tab, or add one to a recording." />;
   return (
     <Page><Card>
       {[...db.clips].reverse().map((c) => {

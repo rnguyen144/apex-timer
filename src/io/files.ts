@@ -2,7 +2,7 @@
 // Only names are stored in recordings, never full paths: iOS moves the app folder on updates.
 import * as DocumentPicker from 'expo-document-picker';
 import * as ImagePicker from 'expo-image-picker';
-import { Directory, File, Paths } from 'expo-file-system';
+import { Directory, File, FileMode, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
 const dir = new Directory(Paths.document, 'apex');
@@ -31,6 +31,12 @@ export async function keepFile(uri: string, name: string, move = false): Promise
   if (f.exists) f.delete();
   if (move) await new File(uri).move(f); else await new File(uri).copy(f);
   return name;
+}
+
+/** Read parts of a kept file; close() when done. */
+export async function openPart(name: string) {
+  const f = at(name), h = f.open(FileMode.ReadOnly);
+  return { size: f.size ?? 0, read: async (from: number, n: number) => { h.offset = from; return h.readBytes(n); }, close: () => h.close() };
 }
 
 export async function shareText(name: string, text: string, mimeType: string) {

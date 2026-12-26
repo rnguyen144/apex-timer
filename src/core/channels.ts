@@ -10,6 +10,8 @@ export interface CarInfo { weightKg: number; gears?: number[] }
 
 const AIR = 1.2, CDA = 0.68, ROLL = 0.013;       // air density, drag area (m2) and rolling resistance of an ordinary car
 const RAD = Math.PI / 180;
+/** kPa over the air outside that only a turbo or supercharger reaches. */
+export const BOOSTED = 8;
 
 const smooth = (t: readonly number[], v: readonly number[], half: number): number[] => {
   const out = new Array<number>(v.length); let a = 0, b = 0, s = 0, n = 0;
@@ -72,7 +74,7 @@ export function channelsOf(s: readonly Sample[], ch: Channels | undefined, car: 
   add('glon', 'Acceleration', 'g', 2, 'Motion', g.lon);
   add('glat', 'Side g', 'g', 2, 'Motion', g.lat);
   add('gsum', 'Total g', 'g', 2, 'Motion', g.lon.map((x, i) => Math.hypot(x, g.lat[i])));
-  add('power', 'Power at the wheels', 'W', 0, 'Motion', smooth(t, pw, 0.15));
+  add('power', 'Wheel power', 'W', 0, 'Motion', smooth(t, pw, 0.15));
   const hu: number[] = []; s.forEach((x, i) => hu.push(i ? hu[i - 1] + angDiff(x.hdg, s[i - 1].hdg) : 0));
   add('turn', 'Turning rate', '°/s', 1, 'Motion', s.map((x, i) => (x.v > 3 ? (g.lat[i] * G) / x.v / RAD : 0)));
   add('radius', 'Corner radius', 'm', 0, 'Motion', s.map((x, i) => { const a = Math.abs(g.lat[i]) * G; return a > 0.8 && x.v > 3 ? Math.min(500, x.v ** 2 / a) : NaN; }));
@@ -91,7 +93,7 @@ export function channelsOf(s: readonly Sample[], ch: Channels | undefined, car: 
     add('ratio', 'Engine turns per metre', '1/m', 2, 'Worked out', rpm.map((r, i) => (v[i] > 2 ? r / 60 / v[i] : NaN)));
   }
   const map = ch?.map, baro = ch?.baro;
-  if (map) add('boost', 'Boost', 'kPa', 0, 'Worked out', map.v.map((x, i) => x - (baro ? chAt(baro, map.t[i], 1e9) : 101)), map.t);
+  if (map) { const b = map.v.map((x, i) => x - (baro ? chAt(baro, map.t[i], 1e9) : 101)); if (b.some((x) => x > BOOSTED)) add('boost', 'Boost', 'kPa', 0, 'Worked out', b, map.t); }
   const lam = pick('lam1', 'lam1b'); if (lam) add('afr', 'Air to fuel (petrol)', ':1', 1, 'Worked out', lam.v.map((x) => x * 14.7), lam.t);
   const maf = on(pick('maf', 'p987.maf')), rate = on(ch?.fuelrate);
   if (maf || rate) {

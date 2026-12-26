@@ -24,6 +24,8 @@ export const DU = () => distUnit(db.settings.units);
 export const longDist = (m: number) => (db.settings.units === 'imperial' ? `${fmt(m / 1609.344, 2)} mi` : `${fmt(m / 1000, 2)} km`);
 export const when = (ms: number) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 
+/** The year only when it isn't this one. */
+const whenShort = (ms: number) => new Date(ms).toLocaleString(undefined, { month: 'short', day: 'numeric', ...(new Date(ms).getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' as const }), hour: 'numeric', minute: '2-digit' });
 /** One line about the GPS, always on top of the live screens. */
 export function gpsLine(): { text: string; color: string } {
   const e = engine, s = e.source;
@@ -63,7 +65,7 @@ export function headline(s: Summary): { big: string; sub: string } {
 }
 export function recLine(s: Summary) {
   const h = headline(s), b = bestResult(s);
-  return { title: s.auto ? 'Drive' : s.kind === 'lap' ? s.trackName : b?.label ?? s.title, right: h.big, sub: `${when(s.date)}, ${s.driver ? s.driver + ', ' : ''}${s.carName}${s.mine ? '' : ' (imported)'}${isDemo(s) ? ' (demo)' : ''}${s.car ? ', engine data' : ''}${s.video ? ', video' : ''}\n${s.auto ? h.sub : s.kind === 'lap' ? `${s.laps} lap${s.laps === 1 ? '' : 's'}` : h.sub}${b && !b.ok ? '  Not valid' : ''}` };
+  return { title: s.auto ? 'Drive' : s.kind === 'lap' ? s.trackName : b?.label ?? s.title, right: h.big, sub: `${[whenShort(s.date), s.driver, db.cars.length > 1 || !s.mine ? s.carName : '', s.mine ? '' : 'imported', isDemo(s) ? 'demo' : '', s.car ? 'OBD' : '', s.video ? 'video' : ''].filter(Boolean).join(', ')}\n${s.auto ? h.sub : s.kind === 'lap' ? `${s.laps} lap${s.laps === 1 ? '' : 's'}` : h.sub}${b && !b.ok ? '  Not valid' : ''}` };
 }
 
 /** What the maths needs to know about the car of a recording. */

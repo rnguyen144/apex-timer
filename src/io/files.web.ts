@@ -7,6 +7,11 @@ export const listFiles = (): string[] => Object.keys(localStorage).filter((k) =>
 export const fileUri = (name: string) => localStorage.getItem(P + name) ?? name;
 export async function keepFile(uri: string, name: string, _move = false) { localStorage.setItem(P + name, uri); return name; }
 
+export async function openPart(name: string) {
+  const b = await (await fetch(fileUri(name))).blob();
+  return { size: b.size, read: async (from: number, n: number) => new Uint8Array(await b.slice(from, from + n).arrayBuffer()), close: () => {} };
+}
+
 export async function shareUri(uri: string, _mime: string, name = 'apex') {
   const a = document.createElement('a');
   a.href = uri; a.download = name; a.click();

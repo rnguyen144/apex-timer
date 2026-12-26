@@ -1,8 +1,9 @@
 # Apex
 
-A GPS performance timer and lap timer for iPhone and Android, with the features of the Dragy and
+A GPS performance timer, lap timer and engine data logger for iPhone and Android, with the features of the Dragy and
 Dragy Lap apps. It uses the XIAO ESP32-C6 GPS board ([XIAO-C6-Apex](https://github.com/rnguyen144/XIAO-C6-Apex)
-firmware): GPS at 18 readings a second together with its motion sensor at 94. Not connected with Dragy in any way.
+firmware): GPS at 18 readings a second together with its motion sensor at 94. A second board in the OBD port
+([XIAO-C6-Apex-OBD](https://github.com/rnguyen144/XIAO-C6-Apex-OBD)) adds the engine data. Not connected with Dragy in any way.
 
 Expo SDK 58, React Native, TypeScript. Runs in the free **Expo Go** app.
 
@@ -11,7 +12,7 @@ Expo SDK 58, React Native, TypeScript. Runs in the free **Expo Go** app.
 1. Install Expo Go on the phone. Phone and PC on the same Wi-Fi.
 2. Double-click `dev.cmd` and scan the QR code (iPhone: Camera app, Android: Expo Go). Node comes from `..\tools\node22`.
    On a fresh PC run `npm install` here first.
-3. No board needed to try it: **Connect > Demo: drag strip** or **Demo: race track**.
+3. No board needed to try it: **Try a simulated drive** (race track) or **Simulated drag strip**, both with engine data.
 
 `dev.cmd` needs the PC. The app is also published on Expo (project `@boomersenpai/apex-timer`), so it opens without it:
 sign in to Expo Go with that account and pick Apex. Open it once with internet before you go to the track.
@@ -25,17 +26,25 @@ After a change, run `publish.cmd`. On another PC, log in once first: `npx eas-cl
 3. Shortly before you drive, open the app once with internet: it fetches the satellites' positions, which are good for about 2 hours.
 4. Power the board and join the Wi-Fi **Apex** (password `apextimer1`). It has no internet: stay connected.
    On Android, turn mobile data off if it won't connect.
-5. **Connect > Apex GPS board**. Wait for the green dot.
+5. Tap **Connect** on the Live tab, once: from then on the app connects by itself. Wait for the green dot.
 6. The first time, or after moving the board: stand still a few seconds, then drive a minute or two with stops, starts and turns.
-   **Details > Motion sensor** shows when it has learned its place. Until then the GPS alone times the runs.
+   The dot next to **Motion** in the top strip turns green when it has learned its place. Until then the GPS alone times the runs.
+7. Optional: plug the OBD board into the car. It joins the same Wi-Fi by itself, and the strip shows **Car**.
 
 The XIAO-C6-GPS-IMU firmware in Wi-Fi host mode works too (network Mapache, same address), without slope from
 vertical speed.
 
 ## What it does
 
+Five tabs: **Live**, **Timing** (runs and laps), **Logs**, **Map**, **Setup**. The strip on top shows GPS, motion sensor, car and recording.
+
 | | |
 |---|---|
+| Live | Speed, gear, rpm bar, any nine or more gauges you choose, peaks, a 30 s chart of whatever you tap, grip circle, warnings (spoken too) when something runs hot |
+| Engine data | Standard OBD2 values of any car, the Porsche 987's own ones (wheel speeds, steering, brake pressure, yaw, oil pressure, knock), or your own requests with a formula. Reads fault codes and the VIN; never clears or writes anything |
+| Drive logs | Every drive is saved by itself, from moving off until two minutes after parking |
+| Analysis | Any channels stacked with one cursor, zoomed by two fingers, by time or distance; X-Y plots; lowest, average and highest of the part shown; map coloured by any channel. Worked out: wheel power, torque, gear, boost, wheel slip, corner radius, slope, fuel use |
+| Dyno | Power and torque curves from full-throttle pulls in one gear, several on top of each other |
 | Drag | Finds runs by itself: standing starts, rolling starts and braking. 60 ft to 1 mile with trap speed, 0-60, 0-100, 60-130, 100-200 km/h, 60-0, 100-0 and more, plus your own speed or distance tests. Spoken results |
 | Validity | Slope, GPS accuracy and data gaps are checked. Downhill of more than 1 % is not valid |
 | Rollout | 1 ft rollout on or off, also afterwards |
@@ -43,11 +52,11 @@ vertical speed.
 | Timeslip | Charts of speed, g and height, map coloured by speed, power estimate, note, picture to share |
 | Laps | Circuit or point to point, sectors, live gap to a reference lap, predicted time, ideal lap, best rolling lap. The reference is your best, or any saved lap, also a friend's |
 | Tracks | Search by name with the shape from OpenStreetMap, set the line where you drive, or place lines on a recorded drive. Old drives can be timed again with new lines |
-| Compare | 2 to 4 runs or laps: tables, speed, time gap, map, grip circle |
+| Compare | 2 to 4 runs or laps: tables, speed, time gap, any engine channel on top of each other, map, grip circle |
 | Replay | Side by side on the map or in 3D, ¼ to 5 times speed |
 | Map | Live position and trail, saved drives, satellite or street, works offline once saved |
-| Video | Film with live numbers, or add GoPro/DJI/phone video. Plays back with speed, g, timer and track map |
-| History | Search, filter, import, delete. Everything is saved by itself |
+| Video | Film with live numbers, or add GoPro/DJI/phone video. GoPro files line up by themselves. Plays back with speed, g, rpm, timer and track map |
+| Logs | Search, filter, import, delete. Everything is saved by itself |
 | Garage | Several cars with photo and details, performance report with progress |
 | Leaderboard | On the phone: your runs and those friends send you |
 | Export | Apex file, VBO, CSV, GPX, picture, full backup |
@@ -59,8 +68,10 @@ select both and drop them on `tools\burn-overlay.cmd` (needs ffmpeg: `winget ins
 
 - The leaderboard is not online: that needs a server.
 - Two cameras at once and burning the numbers in on the phone aren't possible in Expo Go.
-- Video from another camera is lined up by hand ("It starts here").
-- No OBD data and no battery level: the board has neither.
+- Videos without GoPro data are lined up by hand ("It starts here").
+- No live picture from a GoPro: its stream is UDP, which Expo Go can't receive. That needs an app build of our own.
+- Wheel power is an estimate from speed, weight, slope and typical air drag. Set the car's weight.
+- The OBD board has only been tried with a simulated car so far, not in a real one.
 - Phone GPS gives about one reading a second. Times from it are marked not valid.
 
 ## How times are worked out
@@ -108,14 +119,28 @@ From a PC: `node --no-warnings tools/orbits.mjs COM3`.
 
 ### Raw recordings
 
-**GPS device > Raw recording** saves everything the board sends and shares the file. On the PC,
+**Setup > Board and GPS > More > Raw recording** saves everything the board sends and shares the file. On the PC,
 `node --no-warnings tools/replay.ts <file>` runs it through the same code: fix quality, what the map did, how the mounting was
 learned, and every run with and without the sensor. The file shows where you were, so don't commit one.
+
+## Engine data
+
+The app sends the OBD board a list of requests; the board keeps it and polls it by itself from power-up. Answers come through the GPS
+board with the time they were asked, on the same clock as GPS and motion. `src/core/obd.ts` holds the requests and formulas,
+`src/core/channels.ts` everything worked out from them. The Porsche formulas come from PIWIS-9x7-decode.
+
+## GoPro videos
+
+`src/core/gopro.ts` reads the telemetry track (GPMF) in the MP4, never the picture. With GPS it fits the camera's speed onto the
+recording; a camera without GPS (HERO12) is fitted by the forces and turning it felt. If no place fits clearly better than all others, it says so.
+Reading was checked with GoPro's sample files; the fitting only with simulated drives (within 0.05 s with GPS, 0.12 s without).
+Add the file straight from the camera: some apps strip the data.
 
 ## Tests
 
 `test.cmd` runs the timing, lap, comparison and file tests on simulated drives, and the type check.
-`node --no-warnings tools/fake-board.mjs drag 8181` stands in for the board: set the address in the app to `ws://<PC>:8181/`.
+`node --no-warnings tools/fake-board.mjs drag 8181` stands in for the board: set the address in the app to `ws://<PC>:8181/`
+(**Setup > Board and GPS > More**). It also plays the car. `tools/fake-obd.mjs` stands in for the OBD board on the real Wi-Fi.
 
 ## Code
 

@@ -50,7 +50,7 @@ export interface Track {
 export interface Lap { n: number; t0: number; t1: number; time: number; sectors: number[]; dist: number; vmax: number; vmin: number; valid: boolean; why: string[] }
 
 /** A video file. Its time x shows GPS time startWall + offset + x - wallOff of a recording. */
-export interface Clip { uri: string; startWall: number; offset: number; dur: number }
+export interface Clip { uri: string; startWall: number; offset: number; dur: number; /** lined up by the camera's own GPS or motion sensor */ auto?: 'gps' | 'motion' }
 interface RecBase {
   id: string; date: number;    // ms, wall clock at the first sample
   wallOff: number;             // wall clock (s) = sample.t + wallOff

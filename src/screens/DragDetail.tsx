@@ -76,7 +76,7 @@ function Detail({ r }: { r: DragRec }) {
       </View>
       <Row style={{ marginBottom: 12 }}>
         <Btn title="Share picture" kind="main" onPress={() => attempt('Could not share', async () => shareUri(await captureRef(slip, { format: 'png', result: Platform.OS === 'web' ? 'data-uri' : 'tmpfile' }), 'image/png'))} />
-        <Btn title="Replay" onPress={() => nav.push('Replay', <ReplayScreen items={[{ label: r.carName, color: SERIES[0], samples: a.s, t0: a.t0, t1: a.s[a.s.length - 1].t }]} />)} />
+        <Btn title="Replay" onPress={() => nav.push('Replay', <ReplayScreen items={[{ label: r.carName, color: SERIES[0], samples: a.s, t0: a.t0, t1: a.s[a.s.length - 1].t, rec: r }]} />)} />
         <Btn title="Compare" disabled={!others.length} onPress={() => nav.push('Compare with', <PickRun r={r} />)} />
         {pb ? <Btn title="Compare with best" onPress={() => nav.push('Compare', <CompareScreen entries={[{ id: pb.id }, { id: r.id }]} />)} /> : null}
       </Row>
@@ -86,7 +86,7 @@ function Detail({ r }: { r: DragRec }) {
           <Stat label={r.brake ? 'Hardest braking' : 'Peak acceleration'} value={Math.abs(peakG).toFixed(2)} unit="g" />
           {q && car ? <Stat label="Power estimate" value={trapHp(car.weightKg, q.endSpeed).toFixed(0)} unit="hp" /> : null}
         </Row>
-        {q && car ? <Text style={T.dim}>Power at the wheels, from 1/4 mile speed and {car.weightKg} kg. Set the weight in the garage.</Text> : null}
+        {q && car ? <Text style={T.dim}>Power at the wheels, from 1/4 mile speed and {db.settings.units === 'imperial' ? `${Math.round(car.weightKg / 0.45359237)} lb` : `${car.weightKg} kg`}. Set the weight in the garage.</Text> : null}
         {r.standing && !r.brake ? <Toggle label="1 ft rollout" value={st.rollout} onChange={(rollout) => db.set({ rollout })} /> : null}
         {!r.brake && r.weather ? <Toggle label="Correct to sea-level air" sub="Estimate, for engines without a turbo" value={st.correct} onChange={(correct) => db.set({ correct })} /> : null}
       </Card>

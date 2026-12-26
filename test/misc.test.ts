@@ -102,3 +102,9 @@ test('save and load, and every export', () => {
   assert.ok(o.gLon > 0.2);
   assert.match(overlayAt(lap, lap.laps[1].t0 + 5, 'metric').line, /Lap 2 +Last/);
 });
+test('engine data survives saving, with its holes, and lands in the CSV', () => {
+  const s = simDrag({ power: 180, vmax: 40 }).samples, drag = { ...base, kind: 'drag', brake: false, standing: true, tests: STANDARD_TESTS, results: [], samples: s } as unknown as DragRec, t0 = s[0].t, rec = { ...drag, ch: { rpm: { label: 'Engine speed', unit: 'rpm', digits: 0, t: [t0, t0 + 1, t0 + 1.01, t0 + 60], v: [900, 3000, NaN, 5000] } } } as DragRec, back = unpack(pack(rec));
+  assert.deepEqual(back.ch, rec.ch);
+  const csv = toCsv(back).split('\n'); assert.match(csv[0], /"Engine speed \(rpm\)"$/); assert.match(csv[1], /,900\.0$/);
+  assert.equal(unpack(pack(drag)).ch, undefined);           // older recordings have none
+});

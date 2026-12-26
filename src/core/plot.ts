@@ -5,6 +5,13 @@ export const nice = (span: number, n: number) => {
 };
 export const tickText = (v: number, step: number) => { const t = v.toFixed(Math.max(0, -Math.floor(Math.log10(step) + 1e-9))); return /^-0\.?0*$/.test(t) ? t.slice(1) : t; };
 
+/** A window kept inside the whole and not narrower than a 400th of it; null = everything. */
+export function clampWin(full: [number, number], a: number, b: number): [number, number] | null {
+  const all = full[1] - full[0], s = Math.max(all / 400, b - a);
+  if (s >= all) return null;
+  const x = Math.max(full[0], Math.min(full[1] - s, (a + b) / 2 - s / 2));
+  return [x, x + s];
+}
 /** First index with x[i] >= v. */
 export function lower(x: readonly number[], v: number): number {
   let lo = 0, hi = x.length;

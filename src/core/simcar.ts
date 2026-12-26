@@ -6,7 +6,7 @@ const hex = (b: number[]) => b.map((x) => (Math.max(0, Math.min(255, Math.round(
 const w16 = (x: number) => { const n = Math.max(0, Math.min(65535, Math.round(x))); return [n >> 8, n & 255]; };
 
 export class SimCar {
-  gear = 0; rpm = 780; throttle = 14; private oil = 62; private cool = 71; private shiftAt = -9; private last = NaN;
+  gear = 0; rpm = 780; throttle = 14; private oil = 62; private cool = 71; private shiftAt = -9; private last = NaN; private push = 0;
   /** Follow the car: speed m/s, acceleration m/s2, time s. */
   step(t: number, v: number, a: number) {
     const dt = Number.isFinite(this.last) ? Math.max(0, Math.min(1, t - this.last)) : 0; this.last = t;
@@ -16,7 +16,8 @@ export class SimCar {
     else if (this.gear > 0 && at(this.gear) < (a < -1.2 ? 2900 : 1500)) this.gear--;
     const want = v < 0.5 ? 780 : Math.max(this.gear ? 900 : a > 2 ? 3400 : 1200, at(this.gear));
     this.rpm += (want - this.rpm) * Math.min(1, dt * 14);
-    const thr = a > 0.3 ? Math.min(100, 22 + a * 28 + v * 0.7) : v > 1 && a > -0.4 ? 21 : 13;
+    this.push += (a - this.push) * Math.min(1, dt * 6);              // a foot moves slower than the noise in the speed
+    const p = this.push, thr = v < 1 && a < 0.3 ? 13 : Math.max(13, Math.min(100, p > 0 ? 22 + p * 28 + v * 0.7 * Math.min(1, p * 2) : 22 + p * 22));
     this.throttle += ((t - this.shiftAt < 0.15 ? 13 : thr) - this.throttle) * Math.min(1, dt * 12);
     this.oil += (104 - this.oil) * dt * 0.004; this.cool += (88 - this.cool) * dt * 0.01;
   }

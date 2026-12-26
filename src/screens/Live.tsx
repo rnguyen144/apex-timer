@@ -5,7 +5,7 @@ import { engine } from '../engine';
 import { db } from '../io/db';
 import { alarm } from '../core/live';
 import { shown, type Def } from '../core/obd';
-import { Btn, C, Card, num, Page, Row, SERIES, T, useNav, useTick } from '../ui/kit';
+import { Btn, C, Card, num, Page, Row, SERIES, T, useLow, useNav, useTick } from '../ui/kit';
 import { Chart } from '../ui/Chart';
 import { PickChannels } from '../ui/DataView';
 import { S, SU, useDb } from '../ui/parts';
@@ -13,11 +13,11 @@ import { CarDataScreen, FaultsScreen } from './CarData';
 import { CameraScreen } from './Video';
 
 const sh = (d: Def) => shown(d.unit, d.digits, db.settings.units);
-export const showValue = (d: Def, v: number) => { const s = sh(d); return Number.isFinite(v) ? (v * s.k + s.o).toFixed(s.digits) : '--'; };
+export const showValue = (d: Def, v: number) => { const s = sh(d); return Number.isFinite(v) ? (v * s.k + s.o).toFixed(s.digits).replace(/^-(0\.?0*)$/, '$1') : '--'; };
 
 export function LiveScreen() {
   useTick(10); useDb();
-  const e = engine, nav = useNav(), wide = useWindowDimensions().width > 600;
+  const e = engine, nav = useNav(), low = useLow(), width = useWindowDimensions().width, wide = !low && width > 600;
   const [focus, setFocus] = useState('speed'), [peaks, setPeaks] = useState(false);
   if (!e.source) return <Welcome />;
   const defs = e.liveDefs, dash = e.dash.map((id) => defs.find((d) => d.id === id)).filter((d) => !!d), rpm = e.rpm, gear = e.value('gear'), f = defs.find((d) => d.id === focus) ?? defs[0];
@@ -25,13 +25,15 @@ export function LiveScreen() {
   const edit = () => nav.push('Gauges', <PickChannels title="Gauges, in this order" all={defs.map((d) => ({ ...d, t: [], v: [] }))} get={() => e.dash} set={(x) => db.set({ dash: x })} reset={() => db.set({ dash: [] })} />);
   return (
     <Page>
-      <Pressable accessibilityRole="button" accessibilityLabel="Speed, show its chart" onPress={() => setFocus('speed')} style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', marginBottom: 4 }}>
-        {Number.isFinite(gear) ? <View style={{ width: 70, alignItems: 'center', paddingBottom: 16 }}><Text style={[num, { fontSize: 44 }]}>{gear > 0 ? gear : '–'}</Text><Text style={T.dim}>gear</Text></View> : null}
-        <Text testID="speed" style={[num, { fontSize: 104, lineHeight: 116, minWidth: 180, textAlign: 'center' }]}>{live ? S(e.speed, 0) : '--'}</Text>
-        <Text style={[T.dim, { width: Number.isFinite(gear) ? 70 : 40, paddingBottom: 24 }]}>{SU()}</Text>
+      {low && Number.isFinite(rpm) ? <Rpm rpm={rpm} /> : null}
+      <View style={low ? { flexDirection: 'row', alignItems: 'center', gap: 12 } : null}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Speed, show its chart" onPress={() => setFocus('speed')} style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', marginBottom: 4, ...(low ? { width: '38%' } : {}) }}>
+        {!Number.isFinite(gear) ? <View style={{ width: 44 }} /> : <View style={{ width: 70, alignItems: 'center', paddingBottom: 16 }}><Text style={[num, { fontSize: 44 }]}>{gear > 0 ? gear : '–'}</Text><Text style={T.dim}>gear</Text></View>}
+        <Text testID="speed" style={[num, { fontSize: 104, lineHeight: 116, textAlign: 'center' }]}>{live ? S(e.speed, 0) : '--'}</Text>
+        <Text style={[T.dim, { width: Number.isFinite(gear) ? 70 : 44, paddingLeft: 6, paddingBottom: 24 }]}>{SU()}</Text>
       </Pressable>
-      {Number.isFinite(rpm) ? <Rpm rpm={rpm} /> : null}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+      {!low && Number.isFinite(rpm) ? <Rpm rpm={rpm} /> : null}
+      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 10, ...(low ? { flex: 1 } : {}) }}>
         {dash.map((d) => {
           const v = e.value(d.id), p = e.peak(d.id), bad = alarm(d.id, v, rpm);
           return (
@@ -42,6 +44,7 @@ export function LiveScreen() {
             </Pressable>
           );
         })}
+      </View>
       </View>
       <Row style={{ marginBottom: 12 }}>
         <Btn small title="Change gauges" onPress={edit} />

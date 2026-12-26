@@ -9,7 +9,7 @@ import { makeWeather } from '../core/weather';
 import { LB } from '../core/units';
 import type { Car } from '../core/types';
 import { attempt, Btn, C, Card, confirm, Field, Item, Page, Row, say, Seg, Stat, T, Toggle, useNav } from '../ui/kit';
-import { PROFILES } from '../core/obd';
+import { defsFor, PROFILES } from '../core/obd';
 import { D, DU, isDemo, useDb, when } from '../ui/parts';
 import { CarDataScreen } from './CarData';
 import { DeviceScreen } from './Device';
@@ -26,7 +26,7 @@ export function SetupScreen() {
     <Page>
       <Card title="Car">
         <Item title={c.name} sub={[c.year, c.power && `${c.power} hp`, lb ? `${Math.round(c.weightKg / LB)} lb` : `${c.weightKg} kg`].filter(Boolean).join(', ')} mark={C.accent} right="›" onPress={go('Car', <CarScreen car={c} />)} />
-        <Item title="Car data" sub={o?.pids ? `${o.pids.length} standard values found, ${PROFILES.find((p) => p.id === (o.profile ?? ''))?.name}` : 'Engine speed, temperatures and more from the OBD port'} right="›" onPress={go('Car data', <CarDataScreen />)} />
+        <Item title="Car data" sub={o?.pids ? `${defsFor(o).filter((d) => d.tx === '0' && d.req.startsWith('01')).length} standard values found, ${PROFILES.find((p) => p.id === (o.profile ?? ''))?.name}` : 'Engine speed, temperatures and more from the OBD port'} right="›" onPress={go('Car data', <CarDataScreen />)} />
         <Item title="Best times" sub="And how they changed" right="›" onPress={go('Best times', <ReportScreen carId={c.id} />)} />
         <Item title="Change or add a car" sub={`${db.cars.length} in the garage`} right="›" onPress={go('Garage', <GarageScreen />)} />
       </Card>

@@ -48,6 +48,8 @@ export function LogsScreen() {
         <View style={{ marginBottom: 8 }}>
           <Row style={{ marginBottom: 10 }}>
             <Seg items={[['all', 'All'], ['drag', 'Runs'], ['lap', 'Laps'], ['drive', 'Drives']]} value={kind} onChange={setKind} />
+          </Row>
+          <Row style={{ marginBottom: 10 }}>
             <Btn small title={sel ? 'Cancel' : 'Select'} onPress={() => setSel(sel ? null : [])} />
             <Btn small title="Import" onPress={importFiles} />
             <Btn small title="Rankings" onPress={() => nav.push('Rankings', <LeaderboardScreen />)} />

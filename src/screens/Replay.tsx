@@ -3,14 +3,25 @@ import { PanResponder, Text, useWindowDimensions, View } from 'react-native';
 import { cumDist, gForces, interp, sampleAt } from '../core/trace';
 import { compareLaps } from '../core/laps';
 import { lapTime, signed } from '../core/units';
-import type { LatLon, Sample } from '../core/types';
+import { chAt } from '../core/cardata';
+import { shown } from '../core/obd';
+import { gearOf } from '../core/channels';
+import type { LatLon, Rec, Sample } from '../core/types';
 import { Btn, C, num, Page, Row, Seg, T, useBump } from '../ui/kit';
 import { MapView } from '../ui/MapView';
-import { S, SU } from '../ui/parts';
+import { carOf, S, SU } from '../ui/parts';
+import { db } from '../io/db';
 import { View3D } from '../ui/View3D';
 
 /** One car in a replay; t0..t1 is the part to play. All cars start together. */
-export interface ReplayItem { label: string; color: string; samples: Sample[]; t0: number; t1: number }
+export interface ReplayItem { label: string; color: string; samples: Sample[]; t0: number; t1: number; /** for the engine data */ rec?: Rec }
+const CAR = ['rpm', 'p987.rpm', 'throttle', 'p987.brake', 'boost', 'coolant'];
+/** Engine data of a recording at a moment, as one line. */
+export function carText(r: Rec | undefined, t: number): string {
+  const c = r?.ch; if (!c) return '';
+  const rpm = chAt(c.rpm ?? c['p987.rpm'] ?? { t: [], v: [] }, t, 1), gears = carOf(r).gears, v = sampleAt(r.samples, t)?.v ?? NaN, g = gears ? gearOf(rpm, v, gears) : 0;
+  return [g ? `Gear ${g}` : '', ...CAR.filter((id) => c[id] && !(id === 'p987.rpm' && c.rpm)).map((id) => { const s = shown(c[id].unit, c[id].digits, db.settings.units), x = chAt(c[id], t); return Number.isFinite(x) ? `${id.endsWith('rpm') ? '' : c[id].label + ' '}${(x * s.k + s.o).toFixed(s.digits)} ${s.unit}` : ''; })].filter(Boolean).slice(0, 5).join('   ');
+}
 
 export function Scrub({ value, max, onChange }: { value: number; max: number; onChange: (v: number) => void }) {
   const [w, setW] = useState(1), live = useRef({ w, max, onChange }); live.current = { w, max, onChange };
@@ -67,12 +78,12 @@ export function ReplayScreen({ items, byPlace }: { items: ReplayItem[]; byPlace?
       {items.map((it, i) => {
         const g = prep[i].g, at = it.t0 + c.t, gp = gap(i);
         return (
-          <View key={i} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 12 }}>
+          <View key={i} style={{ marginTop: 12 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <View style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: it.color }} />
             <Text style={[T.body, { flex: 1 }]} numberOfLines={1}>{it.label}{i && Number.isFinite(gp) ? `  ${signed(gp)} s` : ''}</Text>
             <Text style={[T.dim, { width: 130, textAlign: 'right' }]}>{interp(prep[i].ts, g.lon, at).toFixed(2)} g  {Math.abs(interp(prep[i].ts, g.lat, at)).toFixed(2)} g side</Text>
             <Text style={[num, { fontSize: 24, width: 92, textAlign: 'right' }]}>{S(now[i].v, 0)}<Text style={T.dim}> {SU()}</Text></Text>
-          </View>
+          </View>{it.rec?.ch ? <Text style={[T.dim, { marginLeft: 24, fontVariant: ['tabular-nums'] }]}>{carText(it.rec, Math.min(at, it.t1))}</Text> : null}</View>
         );
       })}
     </Page>

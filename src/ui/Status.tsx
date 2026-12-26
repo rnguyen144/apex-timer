@@ -19,7 +19,7 @@ export function gpsChip(): { color: string; text: string } {
 }
 export function carChip(): { color: string; text: string } | null {
   const c = engine.car, s = c.status;
-  if (!c.linked) return null;
+  if (!engine.source || !c.linked) return null;
   return s.state === 'ok' ? { color: C.good, text: `Car ${s.rate}/s` } : { color: C.warn, text: s.state === 'wait' ? 'Car asleep' : 'Finding the car' };
 }
 export function StatusStrip() {

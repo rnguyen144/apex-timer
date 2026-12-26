@@ -3,7 +3,7 @@
 import * as Speech from 'expo-speech';
 import { bytes, chosen, defsFor, dtcs, plan, pollText, sum, supported, vinOf, type CarObd, type Def } from './core/obd';
 import { CarData, parseCar } from './core/cardata';
-import { findGears, gearOf, wheelPower } from './core/channels';
+import { BOOSTED, findGears, gearOf, wheelPower } from './core/channels';
 import { alarm, ALARMS, BASE, DASH, WORKED } from './core/live';
 import { analyze, isBrake, RunDetector, type Pull } from './core/drag';
 import { distM, gateCentre, makeGate } from './core/geo';
@@ -212,7 +212,7 @@ class Engine {
     if (g) { put('glon', g.lon); put('glat', g.lat); put('power', wheelPower([{ ...s, v }], [g.lon], db.car.weightKg)[0]); }
     const rpm = this.rpm, gears = db.car.obd?.gears;
     if (gears?.length && Number.isFinite(rpm)) put('gear', gearOf(rpm, v, gears));
-    const map = this.car.get('map'); if (Number.isFinite(map)) { const b = this.car.get('baro'); put('boost', map - (Number.isFinite(b) ? b : 101)); }
+    const map = this.car.get('map'); if (Number.isFinite(map)) { const b = this.car.get('baro'), x = map - (Number.isFinite(b) ? b : 101); if (x > BOOSTED || this.base.now.has('boost')) put('boost', x); }
     const lam = [this.car.get('lam1'), this.car.get('lam1b')].find(Number.isFinite); if (lam !== undefined) put('afr', lam * 14.7);
     for (const id in ALARMS) if (alarm(id, this.car.get(id), rpm) && at - (this.warned[id] ?? 0) > 60000) { this.warned[id] = at; this.say(ALARMS[id].say); }
     if (v > 3) put('slipr', ((this.car.get('p987.wrl') + this.car.get('p987.wrr')) / 2 / v - 1) * 100);

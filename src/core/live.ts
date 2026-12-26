@@ -4,7 +4,7 @@ import type { Def } from './obd.ts';
 const d = (id: string, label: string, unit: string, digits: number, group: string): Def => ({ id, label, unit, digits, group, rate: 'fast', tx: '', rx: '', req: '', dec: () => NaN });
 export const BASE: Def[] = [
   d('speed', 'Speed', 'm/s', 0, 'Motion'), d('glon', 'Acceleration', 'g', 2, 'Motion'), d('glat', 'Side g', 'g', 2, 'Motion'),
-  d('power', 'Power at the wheels', 'W', 0, 'Motion'), d('alt', 'Height', 'm', 0, 'Road'), d('hdg', 'Heading', '°', 0, 'Road'),
+  d('power', 'Wheel power', 'W', 0, 'Motion'), d('alt', 'Height', 'm', 0, 'Road'), d('hdg', 'Heading', '°', 0, 'Road'),
   d('sats', 'Satellites', '', 0, 'GPS'), d('hacc', 'GPS position error', 'm', 1, 'GPS'), d('sacc', 'GPS speed error', 'm/s', 2, 'GPS'),
 ];
 export const WORKED: Def[] = [d('gear', 'Gear', '', 0, 'Worked out'), d('boost', 'Boost', 'kPa', 0, 'Worked out'), d('afr', 'Air to fuel (petrol)', ':1', 1, 'Worked out'), d('slipr', 'Rear wheel slip', '%', 1, 'Worked out')];

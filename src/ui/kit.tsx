@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useReducer } from 'react';
-import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
+import { Alert, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View, type StyleProp, type TextStyle, type ViewStyle } from 'react-native';
 
 export const C = {
   bg: '#0b0d10', card: '#15191f', raised: '#212730', line: '#2c343f', text: '#eef2f6', dim: '#929dab',
@@ -31,6 +31,8 @@ export function confirm(title: string, msg: string, yes: string, act: () => void
 /** Run something that can fail and show why if it does. */
 export async function attempt(what: string, f: () => unknown) { try { await f(); } catch (e: any) { say(what, String(e?.message ?? e)); } }
 
+/** The phone lies on its side: little height, much width. */
+export const useLow = () => { const w = useWindowDimensions(); return w.width > w.height && w.height < 520; };
 export function Page({ children }: { children: React.ReactNode }) {
   return <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 12, paddingBottom: 48 }} keyboardShouldPersistTaps="handled">{children}</ScrollView>;
 }
@@ -75,7 +77,7 @@ export function Item({ title, sub, right, onPress, onLong, mark }: { title: stri
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress} onLongPress={onLong} style={({ pressed }) => [s.item, pressed && { backgroundColor: C.raised }]}>
       {mark ? <View style={{ width: 4, alignSelf: 'stretch', borderRadius: 2, backgroundColor: mark, marginRight: 10 }} /> : null}
-      <View style={{ flex: 1 }}>
+      <View style={{ flex: 1, marginRight: 10 }}>
         <Text style={T.body} numberOfLines={1}>{title}</Text>
         {sub ? <Text style={T.dim} numberOfLines={2}>{sub}</Text> : null}
       </View>

@@ -3,7 +3,7 @@ import { BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useKeepAwake } from 'expo-keep-awake';
-import { C, NavCtx, T, VisibleCtx, type Nav } from './src/ui/kit';
+import { C, NavCtx, T, useLow, VisibleCtx, type Nav } from './src/ui/kit';
 import { orbits } from './src/io/orbits';
 import Svg, { Path } from 'react-native-svg';
 import { engine } from './src/engine';
@@ -46,12 +46,21 @@ export default function App() {
     const h = BackHandler.addEventListener('hardwareBackPress', () => { if (!stack.length && tab === 0) return false; if (stack.length) nav.pop(); else setTab(0); return true; });
     return () => h.remove();
   }, [stack.length, tab]);
+  const low = useLow();
   const Tab = TABS[tab][1], top = stack[stack.length - 1];
   return (
     <SafeAreaProvider>
       <StatusBar style="light" />
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
         <NavCtx.Provider value={nav}>
+          {/* tabs at the bottom, or at the side when the phone lies down */}
+          <View style={{ flex: 1, flexDirection: low ? 'row' : 'column-reverse' }}>
+          {!top ? <View style={low ? st.rail : st.tabs}>{TABS.map(([name, , icon], i) => (
+            <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{ selected: i === tab }} onPress={() => setTab(i)} style={[{ flex: 1, alignItems: 'center' }, low ? { justifyContent: 'center', borderLeftWidth: 3, borderLeftColor: i === tab ? C.accent : 'transparent' } : { paddingTop: 7, paddingBottom: 6, borderTopWidth: 3, borderTopColor: i === tab ? C.accent : 'transparent' }]}>
+              <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={icon} stroke={i === tab ? C.accent : C.dim} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
+              <Text style={{ color: i === tab ? C.text : C.dim, fontSize: 12, fontWeight: '700', marginTop: 2 }}>{name}</Text>
+            </Pressable>))}</View> : null}
+          <View key="main" style={{ flex: 1 }}>
           {top ? <View style={st.head}><Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={10} onPress={nav.pop} style={{ paddingRight: 14 }}><Text style={{ color: C.accent, fontSize: 17, fontWeight: '600' }}>‹ Back</Text></Pressable><Text style={[T.big, { fontSize: 17, flex: 1 }]} numberOfLines={1}>{top.title}</Text></View> : null}
           {!top ? <StatusStrip /> : null}
           {/* covered screens stay mounted, so going back finds them as they were */}
@@ -59,11 +68,7 @@ export default function App() {
             <Layer key={'tab' + tab} show={!top}><Tab /></Layer>
             {stack.map((s) => <Layer key={s.key} show={s === top}>{s.node}</Layer>)}
           </View>
-          {!top ? <View style={st.tabs}>{TABS.map(([name, , icon], i) => (
-            <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{ selected: i === tab }} onPress={() => setTab(i)} style={{ flex: 1, alignItems: 'center', paddingTop: 7, paddingBottom: 6, borderTopWidth: 3, borderTopColor: i === tab ? C.accent : 'transparent' }}>
-              <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={icon} stroke={i === tab ? C.accent : C.dim} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
-              <Text style={{ color: i === tab ? C.text : C.dim, fontSize: 12, fontWeight: '700', marginTop: 2 }}>{name}</Text>
-            </Pressable>))}</View> : null}
+          </View></View>
         </NavCtx.Provider>
       </SafeAreaView>
     </SafeAreaProvider>
@@ -71,5 +76,6 @@ export default function App() {
 }
 const st = StyleSheet.create({
   head: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: C.line },
+  rail: { width: 66, borderRightWidth: 1, borderRightColor: C.line, backgroundColor: C.card },
   tabs: { flexDirection: 'row', borderTopWidth: 1, borderTopColor: C.line, backgroundColor: C.card },
 });

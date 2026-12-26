@@ -6,7 +6,7 @@ import { channelsOf, dynoPulls, range, type Ch } from '../core/channels';
 import { chAt, type Channels } from '../core/cardata';
 import { shown } from '../core/obd';
 import { VIEWS } from '../core/live';
-import { linePath, nice, tickText } from '../core/plot';
+import { clampWin, linePath, nice, tickText } from '../core/plot';
 import { cumDist, interp, sampleAt } from '../core/trace';
 import { MILE } from '../core/units';
 import type { Gate, LatLon, Sample } from '../core/types';
@@ -33,13 +33,7 @@ export function DataView({ kind, samples, ch, weightKg, gears, zero, gates, mapK
   const ts = useMemo(() => samples.map((s) => s.t), [samples]), dist = useMemo(() => cumDist(samples), [samples]), d0 = useMemo(() => interp(ts, dist, t0), [ts, dist, t0]);
   const byD = st.axis === 'd', long = dist[dist.length - 1] > 3000, dk = u === 'imperial' ? (long ? MILE : 0.3048) : long ? 1000 : 1, xUnit = !byD ? 's' : u === 'imperial' ? (long ? 'mi' : 'ft') : long ? 'km' : 'm';
   const toX = (t: number) => (byD ? (interp(ts, dist, t) - d0) / dk : t - t0), toT = (x: number) => (byD ? interp(dist, ts, x * dk + d0) : x + t0);
-  const full: [number, number] = [toX(ts[0]), toX(ts[ts.length - 1])], minSpan = (full[1] - full[0]) / 400;
-  const clampW = (a: number, b: number): [number, number] | null => {
-    let s = Math.max(minSpan, b - a); if (s >= full[1] - full[0]) return null;
-    const m = (a + b) / 2; let x = m - s / 2; x = Math.max(full[0], Math.min(full[1] - s, x)); return [x, x + s];
-  };
-  const w = win ?? full, setWin = (a: number, b: number) => setW(clampW(a, b));
-  const zoom = (k: number) => { const m = cur !== null && cur > w[0] && cur < w[1] ? cur : (w[0] + w[1]) / 2, s = (w[1] - w[0]) * k, f = (m - w[0]) / (w[1] - w[0]); setWin(m - f * s, m + (1 - f) * s); };
+  const full: [number, number] = [toX(ts[0]), toX(ts[ts.length - 1])], w = win ?? full, setWin = (a: number, b: number) => setW(clampWin(full, a, b));
   const lineOf = (c: Ch, color = SERIES[0]) => { const s = shown(c.unit, c.digits, u); return { label: c.label, color, x: c.t.map(toX), y: c.v.map((v) => v * s.k + s.o) }; };
   const charts = useMemo(() => ids.map((id) => { const c = all.find((x) => x.id === id)!, s = shown(c.unit, c.digits, u); return { id, c, s, lines: [lineOf(c)] }; }), [all, ids.join(), byD, u, t0]);
   const over = useMemo(() => lineOf(all[0]), [all, byD, u, t0]);
@@ -65,21 +59,20 @@ export function DataView({ kind, samples, ch, weightKg, gears, zero, gates, mapK
       <Card>
         <Row style={{ marginBottom: 10, justifyContent: 'space-between' }}>
           <Seg items={[['charts', 'Charts'], ['xy', 'X-Y'], ...(rpmOf(ch) ? [['dyno', 'Dyno'] as ['dyno', string]] : []), ['numbers', 'Numbers']]} value={tab} onChange={setTab} />
-          {tab === 'charts' || tab === 'numbers' ? <Btn small title="Channels" kind="on" onPress={pick} /> : null}
+          {tab === 'charts' || tab === 'numbers' ? <Btn small title="Channels" onPress={pick} /> : null}
         </Row>
         {tab !== 'dyno' ? <>
           <Strip line={over} full={full} w={w} onWin={setWin} cursor={cur} />
-          <Row style={{ marginBottom: 10, gap: 6 }}>
-            <Btn small title="Zoom in" onPress={() => zoom(0.5)} /><Btn small title="Out" disabled={!win} onPress={() => zoom(2)} /><Btn small title="All" disabled={!win} onPress={() => setW(null)} />
-            {win ? <><Btn small title="◂" onPress={() => setWin(w[0] - (w[1] - w[0]) / 2, w[1] - (w[1] - w[0]) / 2)} /><Btn small title="▸" onPress={() => setWin(w[0] + (w[1] - w[0]) / 2, w[1] + (w[1] - w[0]) / 2)} /></> : null}
-            <View style={{ flex: 1 }} /><Seg items={[['t', 'Time'], ['d', 'Distance']]} value={st.axis} onChange={(axis) => { setW(null); setCur(null); db.set({ axis }); }} />
+          <Row style={{ justifyContent: 'space-between' }}>
+            <ZoomRow full={full} win={win} onWin={setW} cursor={cur} />
+            <View style={{ marginBottom: 10 }}><Seg items={[['t', 'Time'], ['d', 'Distance']]} value={st.axis} onChange={(axis) => { setW(null); setCur(null); db.set({ axis }); }} /></View>
           </Row>
         </> : null}
         {tab === 'charts' ? <>
           <Text style={[T.dim, { marginBottom: 6 }]}>{cur === null ? 'Drag along a chart to read values. Two fingers zoom.' : `At ${tickText(cur, nice(w[1] - w[0], 6) / 10)} ${xUnit}`}</Text>
           {charts.map(({ id, c, s, lines }, i) => <Chart key={id} title={c.label} lines={lines} unit={s.unit} digits={s.digits} xUnit={xUnit} height={i === charts.length - 1 ? 124 : 104} noX={i < charts.length - 1} win={w} onWin={(x) => setWin(x[0], x[1])} cursor={cur} onCursor={setCur} />)}
         </> : tab === 'numbers' ? <Numbers list={all} first={ids} a={toT(w[0])} b={toT(w[1])} at={cur === null ? null : toT(cur)} />
-          : tab === 'xy' ? <Scatter all={all} a={toT(w[0])} b={toT(w[1])} ts={ts} /> : <Dyno samples={samples} ch={ch} weightKg={weightKg} gears={gears} />}
+          : tab === 'xy' ? <Scatter kind={kind} all={all} a={toT(w[0])} b={toT(w[1])} ts={ts} /> : <Dyno samples={samples} ch={ch} weightKg={weightKg} gears={gears} />}
       </Card>
     </View>
   );
@@ -114,10 +107,40 @@ function Numbers({ list, first, a, b, at }: { list: Ch[]; first: string[]; a: nu
   </>;
 }
 
-let axes = { x: 'glat', y: 'glon' };
-function Scatter({ all, a, b, ts }: { all: Ch[]; a: number; b: number; ts: number[] }) {
+/** One recording among several: x() gives the place on the shared axis for a GPS time, NaN outside. */
+export interface Lane { label: string; color: string; samples: Sample[]; ch?: Channels; weightKg: number; gears?: number[]; x: (t: number) => number }
+/** The same channels of several laps or runs on top of each other. Speed is left to the caller's own chart. */
+export function CompareChannels({ kind, lanes, xUnit, cursor, onCursor, win, onWin }: { kind: ViewKind; lanes: Lane[]; xUnit: string; cursor: number | null; onCursor: (x: number) => void; win?: [number, number]; onWin?: (w: [number, number]) => void }) {
+  useDb();
+  const nav = useNav(), u = db.settings.units;
+  const each = useMemo(() => lanes.map((l) => channelsOf(l.samples, l.ch, l)), [lanes]);
+  const all = useMemo(() => { const seen = new Map<string, Ch>(); for (const c of each.flat()) if (!seen.has(c.id)) seen.set(c.id, c); return [...seen.values()]; }, [each]);
+  const ids = chosenOf(kind, all).filter((id) => id !== 'speed');
+  const charts = useMemo(() => ids.map((id) => {
+    const c = all.find((x) => x.id === id)!, s = shown(c.unit, c.digits, u);
+    return { id, c, s, lines: lanes.flatMap((l, i) => { const h = each[i].find((x) => x.id === id); if (!h) return []; const x: number[] = [], y: number[] = []; h.t.forEach((t, k) => { const at = l.x(t); if (Number.isFinite(at) && !(at < x[x.length - 1])) { x.push(at); y.push(h.v[k] * s.k + s.o); } }); return x.length ? [{ label: l.label, color: l.color, x, y }] : []; }) };
+  }), [all, each, ids.join(), u]);
+  const pick = () => nav.push('Channels', <PickChannels title="Charts, from top to bottom" all={all} get={() => chosenOf(kind, all)} set={(list) => db.set({ views: { ...db.settings.views, [kind]: list } })} reset={() => { const v = { ...db.settings.views }; delete v[kind]; db.set({ views: v }); }} />);
+  return <>
+    {charts.map(({ id, c, s, lines }) => <Chart key={id} title={c.label} lines={lines} unit={s.unit} digits={s.digits} xUnit={xUnit} height={130} cursor={cursor} onCursor={onCursor} win={win} onWin={onWin} />)}
+    <Btn small style={{ alignSelf: 'flex-start' }} title="Channels" onPress={pick} />
+  </>;
+}
+/** Buttons that zoom a shared window around the cursor. */
+export function ZoomRow({ full, win, onWin, cursor }: { full: [number, number]; win: [number, number] | null; onWin: (w: [number, number] | null) => void; cursor: number | null }) {
+  const w = win ?? full, span = w[1] - w[0], to = (a: number, s: number) => onWin(clampWin(full, a, a + s));
+  const zoom = (k: number) => { const m = middle(cursor, w), f = (m - w[0]) / span; to(m - f * span * k, span * k); };
+  return <Row style={{ marginBottom: 10, gap: 6 }}>
+    <Btn small title="Zoom in" onPress={() => zoom(0.5)} /><Btn small title="Out" disabled={!win} onPress={() => zoom(2)} /><Btn small title="All" disabled={!win} onPress={() => onWin(null)} />
+    {win ? <><Btn small title="◂" onPress={() => to(w[0] - span / 2, span)} /><Btn small title="▸" onPress={() => to(w[0] + span / 2, span)} /></> : null}
+  </Row>;
+}
+const middle = (c: number | null, w: [number, number]) => (c !== null && c > w[0] && c < w[1] ? c : (w[0] + w[1]) / 2);
+
+const AXES: Record<ViewKind, { x: string; y: string }> = { drag: { x: 'rpm', y: 'power' }, lap: { x: 'glat', y: 'glon' }, drive: { x: 'speed', y: 'rpm' } };
+function Scatter({ kind, all, a, b, ts }: { kind: ViewKind; all: Ch[]; a: number; b: number; ts: number[] }) {
   const nav = useNav(), u = db.settings.units, [, bump] = useState(0), [px, setPx] = useState(0), H = 280, l = 44, bt = 30;
-  const get = (id: string) => all.find((c) => c.id === id), X = get(axes.x) ?? all[0], Y = get(axes.y) ?? all[1] ?? all[0], sx = shown(X.unit, X.digits, u), sy = shown(Y.unit, Y.digits, u);
+  const axes = AXES[kind], get = (id: string) => all.find((c) => c.id === id), X = get(axes.x) ?? get('speed') ?? all[0], Y = get(axes.y) ?? all[1] ?? all[0], sx = shown(X.unit, X.digits, u), sy = shown(Y.unit, Y.digits, u);
   const v = useMemo(() => {
     if (!px) return null;
     const p: [number, number][] = [], n = ts.filter((t) => t >= a && t <= b), step = Math.max(1, Math.floor(n.length / 4000));
@@ -127,7 +150,7 @@ function Scatter({ all, a, b, ts }: { all: Ch[]; a: number; b: number; ts: numbe
     const ex = ext(0), ey = ext(1), PX = (x: number) => l + ((x - ex.lo) / (ex.hi - ex.lo)) * (px - l - 8), PY = (y: number) => 8 + (1 - (y - ey.lo) / (ey.hi - ey.lo)) * (H - bt - 8), tick = (e: typeof ex) => { const o: number[] = []; for (let q = e.lo; q <= e.hi + e.s * 0.01; q += e.s) o.push(q); return o; };
     return { d: p.map(([x, y]) => `M${PX(x).toFixed(1)} ${PY(y).toFixed(1)}h0.1`).join(''), ex, ey, PX, PY, tx: tick(ex), ty: tick(ey) };
   }, [X, Y, a, b, px, u]);
-  const pick = (k: 'x' | 'y') => nav.push(k === 'x' ? 'Along the bottom' : 'Up the side', <PickOne all={all} value={axes[k]} onPick={(id) => { axes = { ...axes, [k]: id }; bump((n) => n + 1); }} />);
+  const pick = (k: 'x' | 'y') => nav.push(k === 'x' ? 'Along the bottom' : 'Up the side', <PickOne all={all} value={axes[k]} onPick={(id) => { AXES[kind] = { ...AXES[kind], [k]: id }; bump((n) => n + 1); }} />);
   return <>
     <Row style={{ marginBottom: 8 }}><Btn small title={`Up: ${Y.label}`} onPress={() => pick('y')} /><Btn small title={`Across: ${X.label}`} onPress={() => pick('x')} /></Row>
     <View onLayout={(e) => setPx(e.nativeEvent.layout.width)} style={{ height: H }}>

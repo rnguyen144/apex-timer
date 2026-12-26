@@ -5,7 +5,7 @@ import { db } from '../io/db';
 import { lapSamples, theoreticalBest } from '../core/laps';
 import { lapTime, signed } from '../core/units';
 import type { LatLon } from '../core/types';
-import { Btn, C, Card, Empty, Item, num, Page, Row, say, SERIES, Stat, T, Toggle, useNav, useTick } from '../ui/kit';
+import { Btn, C, Card, Empty, Item, num, Page, Row, say, SERIES, Stat, T, Toggle, useLow, useNav, useTick } from '../ui/kit';
 import { MapView } from '../ui/MapView';
 import { D, DU, S, SU, TableRow, trackGates, useDb, useTrail, when } from '../ui/parts';
 import { CameraScreen } from './Video';
@@ -45,7 +45,7 @@ function Start() {
 
 function Running() {
   useDb();
-  const nav = useNav(), e = engine, l = e.lap!, s = e.fresh ? e.last : null, t = l.track, free = !t.id;
+  const nav = useNav(), low = useLow(), e = engine, l = e.lap!, s = e.fresh ? e.last : null, t = l.track, free = !t.id;
   const [map, setMap] = useState(false);
   const best = l.best, last = l.laps[l.laps.length - 1], d = l.delta, has = Number.isFinite(d), n = t.sectors.length ? t.sectors.length + 1 : 0;
   const color = !has ? C.text : d <= 0 ? C.good : C.bad, away = e.toLine(), th = theoreticalBest(l.laps);
@@ -56,9 +56,11 @@ function Running() {
     <Page>
       <Card>
         <Text style={[T.dim, { textAlign: 'center' }]}>{t.name}{l.running && !free ? `, lap ${l.laps.length + 1}` : ''}</Text>
+        <View style={low && !free ? { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly' } : null}>
         <Text testID="laptime" style={[num, { fontSize: 66, lineHeight: 78, textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit>{free ? lapTime((Date.now() - e.lapStarted) / 1000, 0) : l.running && s ? lapTime(l.elapsed(s.t), 1) : '-:--.-'}</Text>
+        {!free ? <Text testID="delta" style={[num, { fontSize: low ? 66 : 54, lineHeight: low ? 78 : 62, textAlign: 'center', color }]}>{has ? signed(d) : '--'}</Text> : null}
+        </View>
         {!free ? <>
-          <Text testID="delta" style={[num, { fontSize: 54, lineHeight: 62, textAlign: 'center', color }]}>{has ? signed(d) : '--'}</Text>
           <View style={{ height: 12, borderRadius: 6, backgroundColor: C.raised, marginVertical: 6, overflow: 'hidden' }}>
             {has ? <View style={{ position: 'absolute', top: 0, bottom: 0, backgroundColor: color, width: `${Math.min(50, Math.abs(d) * 25)}%`, ...(d <= 0 ? { right: '50%' } : { left: '50%' }) }} /> : null}
             <View style={{ position: 'absolute', left: '50%', width: 2, top: 0, bottom: 0, backgroundColor: C.text }} />
