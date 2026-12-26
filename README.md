@@ -56,6 +56,7 @@ Five tabs: **Live**, **Timing** (runs and laps), **Logs**, **Map**, **Setup**. T
 | Replay | Side by side on the map or in 3D, ¼ to 5 times speed |
 | Map | Live position and trail, saved drives, satellite or street, works offline once saved |
 | Video | Film with live numbers, or add GoPro/DJI/phone video. GoPro files line up by themselves. Plays back with speed, g, rpm, timer and track map |
+| GoPro | With a camera board: start and stop, battery and card, recording by itself for runs, laps or drives, and the live picture with the numbers over it |
 | Logs | Search, filter, import, delete. Everything is saved by itself |
 | Garage | Several cars with photo and details, performance report with progress |
 | Leaderboard | On the phone: your runs and those friends send you |
@@ -69,7 +70,8 @@ select both and drop them on `tools\burn-overlay.cmd` (needs ffmpeg: `winget ins
 - The leaderboard is not online: that needs a server.
 - Two cameras at once and burning the numbers in on the phone aren't possible in Expo Go.
 - Videos without GoPro data are lined up by hand ("It starts here").
-- No live picture from a GoPro: its stream is UDP, which Expo Go can't receive. That needs an app build of our own.
+- The GoPro control and live picture have not been tried with a real camera, a real camera board or an iPhone yet, only with stand-ins.
+- A HERO11 can't send its live picture while it records; the picture pauses then. Its Wi-Fi has to be on 2.4 GHz.
 - Wheel power is an estimate from speed, weight, slope and typical air drag. Set the car's weight.
 - The OBD board has only been tried with a simulated car so far, not in a real one.
 - Phone GPS gives about one reading a second. Times from it are marked not valid.
@@ -129,6 +131,16 @@ The app sends the OBD board a list of requests; the board keeps it and polls it 
 board with the time they were asked, on the same clock as GPS and motion. `src/core/obd.ts` holds the requests and formulas,
 `src/core/channels.ts` everything worked out from them. The Porsche formulas come from PIWIS-9x7-decode.
 
+## GoPro control and live picture
+
+A third XIAO ([XIAO-C6-Apex-CAM](https://github.com/rnguyen144/XIAO-C6-Apex-CAM)) works the camera; the GPS board needs firmware 1.5.
+Everything is under **Setup > GoPro**. Commands are numbered and repeated until the camera board confirms them
+(`src/core/camera.ts`). The camera's clock is set each time it connects.
+
+The picture is H.264 in an MPEG transport stream. Expo Go has no player for that without seconds of delay, so a web view takes it
+apart and decodes it with WebCodecs (`src/core/player.ts`), which needs iOS 16.4. After a lost packet it waits for the next key picture.
+**Setup > GoPro > Test the player** shows whether a phone can do it, without any board.
+
 ## GoPro videos
 
 `src/core/gopro.ts` reads the telemetry track (GPMF) in the MP4, never the picture. With GPS it fits the camera's speed onto the
@@ -140,7 +152,7 @@ Add the file straight from the camera: some apps strip the data.
 
 `test.cmd` runs the timing, lap, comparison and file tests on simulated drives, and the type check.
 `node --no-warnings tools/fake-board.mjs drag 8181` stands in for the board: set the address in the app to `ws://<PC>:8181/`
-(**Setup > Board and GPS > More**). It also plays the car. `tools/fake-obd.mjs` stands in for the OBD board on the real Wi-Fi.
+(**Setup > Board and GPS > More**). It also plays the car. `tools/fake-obd.mjs` stands in for the OBD board on the real Wi-Fi. The first one also plays a camera board with a GoPro, picture included (port + 1).
 
 ## Code
 

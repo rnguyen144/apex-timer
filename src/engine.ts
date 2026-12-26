@@ -3,6 +3,7 @@
 import * as Speech from 'expo-speech';
 import { bytes, chosen, defsFor, dtcs, plan, pollText, sum, supported, vinOf, type CarObd, type Def } from './core/obd';
 import { CarData, parseCar } from './core/cardata';
+import { AutoFilm, CamLink } from './core/camera';
 import { BOOSTED, findGears, gearOf, wheelPower } from './core/channels';
 import { alarm, ALARMS, BASE, DASH, WORKED } from './core/live';
 import { analyze, isBrake, RunDetector, type Pull } from './core/drag';
@@ -69,6 +70,13 @@ class Engine {
   private lead: Sample[] = [];          // the seconds before it
   private warned: Record<string, number> = {};
 
+  // GoPro, through the camera board
+  readonly cam = new CamLink((l) => this.source?.send(l));
+  camOpen = 0;                          // screens showing that need it
+  runsOpen = false;                     // the runs screen shows
+  private film = new AutoFilm();
+  private camTimer = setInterval(() => this.camTick(), 500);
+
   constructor() { db.sub(() => this.setCar()); }
 
   /** When the app opens: the same as last time. */
@@ -77,7 +85,7 @@ class Engine {
   connect(kind: SourceKind) {
     this.disconnect();
     if (kind === 'board' || kind === 'phone') { if (db.settings.source !== kind) db.set({ source: kind }); }
-    this.car.clear(); this.base.clear(); this.base.setDefs([...BASE], []); this.carKey = ''; this.scanned = ''; this.lead = []; this.setCar();
+    this.car.clear(); this.cam.clear(); this.base.clear(); this.base.setDefs([...BASE], []); this.carKey = ''; this.scanned = ''; this.lead = []; this.setCar();
     this.det.reset();
     this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.last = null; this.wallOff = NaN; this.live = [];
     this.dropImu();
@@ -243,6 +251,7 @@ class Engine {
   }
   private carTime = (us: number) => (this.source?.kind.startsWith('demo') ? us / 1e6 : this.clock.ok ? this.clock.at(us, this.nav.latency) : NaN);
   private onCar(l: string) {
+    if (l.startsWith('# cam')) { this.cam.line(l); return; }
     if (l[0] === 'O') { this.car.line(l, this.carTime); return; }
     if (!l.includes(' fw=')) return;
     parseCar(l, this.car.status);
@@ -419,6 +428,19 @@ class Engine {
     if (e.type === 'lap' && this.lap && Date.now() - this.lapSaved > 60000) { const lt = this.lap; setTimeout(() => { if (this.lap === lt) this.saveLaps(lt); }, 0); }
   }
 
+  // ---- GoPro
+  gopro(on: boolean) { this.cam.cmd(on ? 'rec1' : 'rec0'); }
+  private camTick() {
+    const c = this.cam, s = db.settings, m = s.camAuto;
+    if (!this.source) return;
+    const runs = this.runsOpen && this.armed && !this.lap;
+    if (c.linked && c.status.state !== 'unpaired') {
+      const r = this.film.feed(Date.now() / 1000, { mode: m, runs, det: this.fresh ? this.det.state : '', lap: !!this.lap, drive: !!this.drive, rec: c.status.rec });
+      if (r !== null) this.gopro(!!r);
+    }
+    c.tick(this.camOpen > 0 || c.status.rec || s.camKeep || (m === 'timing' && (runs || !!this.lap)) || (m === 'drive' && (!!this.drive || !!this.lap)));
+  }
+
   // ---- other
   say(text: string) { if (db.settings.voice) try { Speech.speak(text, { rate: 1.05 }); } catch {} }
   async updateWeather(lat?: number, lon?: number) {
@@ -429,7 +451,7 @@ class Engine {
     db.set({ weather: w });
     return w;
   }
-  dispose() { this.disconnect(); }
+  dispose() { clearInterval(this.camTimer); this.disconnect(); }
 }
 
 const DEF: Record<string, Def> = Object.fromEntries([...BASE, ...WORKED].map((d) => [d.id, d]));

@@ -21,7 +21,7 @@ import { Scrub } from './Replay';
 const shadow = { textShadowColor: '#000', textShadowRadius: 5, textShadowOffset: { width: 0, height: 1 } } as const;
 
 /** The numbers drawn over a picture. */
-function OverlayView({ o, map }: { o: Overlay; map?: React.ReactNode }) {
+export function OverlayView({ o, map }: { o: Overlay; map?: React.ReactNode }) {
   const m = 1.2, k = 26 / m, cl = (v: number) => Math.max(-m, Math.min(m, v)) * k;
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { padding: 12, justifyContent: 'space-between' }]}>
@@ -50,7 +50,7 @@ function MiniMap({ samples, at }: { samples: Sample[]; at: Sample | null }) {
   return <Svg width={W} height={W}><Path d={m.d} stroke="#000" strokeWidth={5} fill="none" opacity={0.5} /><Path d={m.d} stroke="#fff" strokeWidth={2} fill="none" />{p ? <Circle cx={p[0]} cy={p[1]} r={5} fill={C.accent} stroke="#fff" /> : null}</Svg>;
 }
 
-function liveOverlay(): Overlay {
+export function liveOverlay(): Overlay {
   const e = engine, s = e.fresh ? e.last : null, u = db.settings.units, g = s ? e.g : null;
   const o: Overlay = { speed: s ? S(e.speed, 0) : '--', unit: speedUnit(u), gLon: g?.lon ?? 0, gLat: g?.lat ?? 0, clock: '', line: '' };
   if (e.car.on) o.car = carLine((id) => e.car.get(id), e.value('gear'));

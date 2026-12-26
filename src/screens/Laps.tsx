@@ -9,6 +9,7 @@ import { Btn, C, Card, Empty, Item, num, Page, Row, say, SERIES, Stat, T, Toggle
 import { MapView } from '../ui/MapView';
 import { D, DU, S, SU, TableRow, trackGates, useDb, useTrail, when } from '../ui/parts';
 import { CameraScreen } from './Video';
+import { GoProBtn } from './GoPro';
 import { LapDetail } from './LapDetail';
 import { TracksScreen } from './Tracks';
 
@@ -86,6 +87,7 @@ function Running() {
         <Row style={{ marginTop: 12 }}>
           <Btn title="Stop and save" kind="bad" onPress={() => { const r = e.stopLaps(); if (r && db.load(r.id)) nav.push('Session', <LapDetail id={r.id} />); }} />
           <Btn title="Video" onPress={() => nav.push('Camera', <CameraScreen />)} />
+          <GoProBtn />
           {!free ? <Btn title="Reference" onPress={() => nav.push('Compare live with', <PickRef />)} /> : null}
           {free ? <Btn title="Start line is here" onPress={() => { if (!e.lineHere(`Track ${new Date().toLocaleDateString()}`)) say('Drive over the line', 'The app needs to know which way you are going.'); }} /> : null}
           <Btn title={map ? 'Hide map' : 'Map'} onPress={() => setMap(!map)} />

@@ -1,21 +1,24 @@
-import React, { useState } from 'react';
+import React, { useContext, useEffect, useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { engine } from '../engine';
 import { db, newId } from '../io/db';
 import { isBrake, prepareAccel } from '../core/drag';
 import { FT, speedFrom } from '../core/units';
 import type { Test } from '../core/types';
-import { Btn, C, Card, Field, Item, num, Page, Row, say, Seg, Stat, T, Toggle, useNav, useTick } from '../ui/kit';
+import { Btn, C, Card, Field, Item, num, Page, Row, say, Seg, Stat, T, Toggle, useNav, useTick, VisibleCtx } from '../ui/kit';
 import { bestOf, Chip, D, DU, S, SU, testGroup, testLabel, useDb } from '../ui/parts';
 import { DeviceScreen } from './Device';
 import { DragDetail } from './DragDetail';
 import { CarScreen, WeatherScreen } from './More';
 import { CameraScreen } from './Video';
+import { GoProBtn } from './GoPro';
 
 const STATE = { nofix: ['Waiting for GPS', C.warn], moving: ['Stop for a standing start, or roll into it', C.dim], ready: ['Ready. Go when you like', C.good], accel: ['Timing', C.accent], brake: ['Slowing down', C.blue] } as const;
 
 export function DragScreen() {
   useTick(12); useDb();
+  const seen = useContext(VisibleCtx);
+  useEffect(() => { engine.runsOpen = seen; return () => { engine.runsOpen = false; }; }, [seen]);
   const nav = useNav(), e = engine, s = e.last, live = e.fresh && !!s, st = db.settings;
   const g = live ? e.g?.lon ?? 0 : 0;
   const [text, color] = !e.source ? ['Connect to start', C.dim] : e.lap ? ['The lap timer is running', C.blue] : !e.armed ? ['Timing is off', C.dim] : live ? STATE[e.det.state] : STATE.nofix;
@@ -42,6 +45,7 @@ export function DragScreen() {
         <Row style={{ marginTop: 10 }}>
           {e.source ? <Btn title={e.armed ? 'Stop timing' : 'Start timing'} kind={e.armed ? 'plain' : 'main'} onPress={() => e.arm(!e.armed)} /> : <Btn title="Connect" kind="main" onPress={() => nav.push('Connection', <DeviceScreen />)} />}
           <Btn title="Record video" onPress={() => nav.push('Camera', <CameraScreen />)} />
+          <GoProBtn />
         </Row>
       </Card>
       <Card title={timing ? 'This run' : last ? 'Last run' : 'Tests'} right={<Btn small title="Choose tests" onPress={() => nav.push('Tests', <TestsScreen />)} />}>

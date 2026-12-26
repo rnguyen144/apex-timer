@@ -11,6 +11,7 @@ import { PickChannels } from '../ui/DataView';
 import { S, SU, useDb } from '../ui/parts';
 import { CarDataScreen, FaultsScreen } from './CarData';
 import { CameraScreen } from './Video';
+import { GoProBtn } from './GoPro';
 
 const sh = (d: Def) => shown(d.unit, d.digits, db.settings.units);
 export const showValue = (d: Def, v: number) => { const s = sh(d); return Number.isFinite(v) ? (v * s.k + s.o).toFixed(s.digits).replace(/^-(0\.?0*)$/, '$1') : '--'; };
@@ -51,6 +52,7 @@ export function LiveScreen() {
         <Btn small kind={peaks ? 'on' : 'plain'} title="Peaks" onPress={() => setPeaks(!peaks)} />
         {peaks ? <Btn small title="Reset peaks" onPress={() => e.resetPeaks()} /> : null}
         <Btn small title="Film" onPress={() => nav.push('Camera', <CameraScreen />)} />
+        <GoProBtn small />
         {e.car.on ? <Btn small title="Fault codes" onPress={() => nav.push('Fault codes', <FaultsScreen />)} /> : null}
       </Row>
       <Card>

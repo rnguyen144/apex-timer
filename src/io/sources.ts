@@ -18,7 +18,7 @@ export interface Source {
 }
 type OnSample = (s: Sample, us?: number) => void;
 type OnImu = (us: number, a: V3, g: V3) => void;
-/** A line about the car: "O,..." or "# car ...". */
+/** A line about the car or the GoPro: "O,...", "# car ..." or "# cam ...". */
 type OnCar = (line: string) => void;
 
 export class BoardSource implements Source {
@@ -62,7 +62,7 @@ export class BoardSource implements Source {
       this.lastMsg = Date.now();
       split.feed(e.data, (l) => {
         this.onLine?.(l);
-        if (l.startsWith('# car') || l.startsWith('O,')) this.onCar(l);
+        if (l.startsWith('# car') || l.startsWith('# cam') || l.startsWith('O,')) this.onCar(l);
         else if (l.startsWith('#')) parseStatus(l, this.status);
         else if (l[0] === 'I') { const i = parseImu(l); if (i) this.onImu(i.us, i.a, i.g); }
         else { const s = this.parser.parse(l); if (s) this.onSample(s, this.parser.us); }

@@ -17,6 +17,7 @@ import { TestsScreen } from './Drag';
 import { importFiles, ReportScreen } from './History';
 import { TracksScreen } from './Tracks';
 import { ClipsScreen } from './Video';
+import { camText, GoProScreen } from './GoPro';
 
 export function SetupScreen() {
   useDb();
@@ -32,6 +33,7 @@ export function SetupScreen() {
       </Card>
       <Card title="Connection">
         <Item title="Board and GPS" sub={engine.source ? engine.source.name : 'Not connected'} right="›" onPress={go('Connection', <DeviceScreen />)} />
+        <Item title="GoPro" sub={engine.cam.linked ? camText().text : 'Start, stop and live picture, with a camera board'} right="›" onPress={go('GoPro', <GoProScreen />)} />
         <Toggle label="Log every drive" sub="Starts when you drive off, stops when you park" value={st.autoLog} onChange={(autoLog) => db.set({ autoLog })} />
       </Card>
       <Card title="Timing">

@@ -9,6 +9,7 @@ import type { Car, Clip, Rec, Test, Track, Weather } from '../core/types';
 import type { Units } from '../core/units';
 import type { Layer } from './layers';
 import type { MountState } from '../core/mount';
+import type { AutoRec } from '../core/camera';
 import { listFiles, readText, removeFile, writeText } from './files';
 
 
@@ -23,6 +24,8 @@ export interface Settings {
   place: { lat: number; lon: number; at: number } | null;
   /** What to connect to when the app opens. */
   source: 'board' | 'phone' | '';
+  /** GoPro: when to film by itself, and whether to stay connected all the time. */
+  camAuto: AutoRec; camKeep: boolean;
   /** Log every drive by itself. */
   autoLog: boolean;
   /** Channels on the live screen, and those charted for a run, a lap session and a drive. */
@@ -31,7 +34,7 @@ export interface Settings {
 const DEFAULTS: Settings = {
   units: 'imperial', rollout: true, voice: true, url: BOARD_URL, driver: '', carId: 'car1',
   tests: ['60ft', 'eighth', 'quarter', '0-60', '0-100', '60-130', '0-100k', '100-200k', '60-0', '100-0k'], custom: [], trackId: '', layer: 'satellite', weather: null, correct: false,
-  imu: true, mount: null, latency: LATENCY, place: null, source: '', autoLog: true, dash: [], views: {}, axis: 't', colorBy: 'speed',
+  imu: true, mount: null, latency: LATENCY, place: null, source: '', autoLog: true, camAuto: 'off', camKeep: false, dash: [], views: {}, axis: 't', colorBy: 'speed',
 };
 
 export interface Best { on: number; off: number; end: number; dist: number; ok: boolean; label: string }

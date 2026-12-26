@@ -1,10 +1,12 @@
 // A stand-in for the GPS board: sends a simulated drive over WebSocket, in the firmware's own format.
 //   node --no-warnings tools/fake-board.mjs [drag|lap|car] [port] [speed]
 // car: with a motion sensor mounted askew. First some town driving, then drag runs. speed 8 = eight times as fast.
+// With a camera board and a GoPro too, already paired; its live picture is on port + 1.
 // Then set the board address in the app to ws://<this PC>:81/ .
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
+import { SAMPLE, SAMPLE_SECS } from '../src/core/sample.ts';
 import { SimObd } from '../src/core/simcar.ts';
 import { mounting, simDrag, simImu, simLaps, simTown, toLine } from '../src/core/sim.ts';
 
@@ -18,10 +20,46 @@ const frame = (text) => {
   return Buffer.concat([h, p]);
 };
 const all = (text) => clients.forEach((c) => c.write(frame(text)));
-const header = () => `# cfg fw=apex-1.4.0-fake gps_hz=${fast ? 18 : 10} gnss=${fast ? 'gps_only' : 'gps_galileo'} gps=ok imu=${kind === 'car' ? 'lsm6dsv' : 'none'}\n`;
+const header = () => `# cfg fw=apex-1.5.0-fake gps_hz=${fast ? 18 : 10} gnss=${fast ? 'gps_only' : 'gps_galileo'} gps=ok imu=${kind === 'car' ? 'lsm6dsv' : 'none'}\n`;
+
+// ---- the camera board and a GoPro
+const cam = { ack: 0, state: 'off', rec: 0, t0: 0, batt: 87, host: 1, want: 0, view: 'off', viewWant: false, err: '', kbps: 0 };
+const camLine = () => all(`# cam fw=cam-1.0.0-fake ack=${cam.ack} state=${cam.state} rec=${cam.rec} busy=0 batt=${cam.state === 'ready' ? cam.batt : -1} left=${cam.state === 'ready' ? 7260 : 0} dur=${cam.rec ? Math.floor((Date.now() - cam.t0) / 1000) : 0} sd=0 hot=0 band=0 host=${cam.host} view=${cam.view} kbps=${cam.kbps} drop=0 miss=0 name="${cam.state === 'ready' ? 'HERO11 Black' : ''}" err="${cam.err}" video=ws://${host}:${port + 1}/\n`);
+let host = 'localhost', recWant = null;
+const camCmd = (l) => {
+  const [n, c] = [parseInt(l), l.replace(/^\d+,/, '').trim()];
+  if (process.env.CAMLOG) console.log('camera:', c);
+  if (n !== cam.ack) {
+    cam.ack = n;
+    if (c === 'on') cam.want = Date.now(); else if (c === 'rec1' || c === 'rec0') { cam.want = Date.now(); recWant = c === 'rec1'; }
+    else if (c === 'sleep' || c === 'off') { cam.want = 0; cam.rec = 0; cam.viewWant = false; } else if (c.startsWith('view')) { cam.viewWant = c === 'view1'; if (cam.viewWant) cam.want = Date.now(); } else if (c.startsWith('host')) cam.host = Number(c[4]);
+  }
+  camLine();
+};
+let camStep = 0;
+setInterval(() => {
+  const want = Date.now() - cam.want < 120000 || cam.rec;
+  if (!want) { cam.state = 'off'; camStep = 0; } else if (cam.state !== 'ready') { camStep++; cam.state = camStep < 4 ? 'search' : camStep < 8 ? 'link' : 'ready'; }
+  if (cam.state === 'ready' && recWant !== null) { cam.rec = recWant ? 1 : 0; cam.t0 = Date.now(); recWant = null; }
+  const v = cam.state !== 'ready' || !cam.viewWant || !cam.host ? 'off' : cam.rec ? 'pause' : { off: 'wifi', wifi: 'join', join: 'start', start: 'play', play: 'play', pause: 'start' }[cam.view];
+  if (v !== cam.view) { cam.view = v; camLine(); }
+}, 400);
+setInterval(camLine, 1000);
+const viewers = new Set(), ts = Buffer.from(SAMPLE, 'base64'), packets = ts.length / 188; let vAt = 0, vT = Date.now();
+setInterval(() => {
+  const due = Math.min(400, Math.floor(((Date.now() - vT) / 1000 / SAMPLE_SECS) * packets)); if (!due) return; vT = Date.now(); if (cam.view !== 'play') return;
+  for (let n = due; n > 0;) { const i = vAt % packets, k = Math.min(n, 21, packets - i), p = ts.subarray(i * 188, (i + k) * 188); viewers.forEach((c) => c.write(Buffer.concat([Buffer.from([0x82, 126, p.length >> 8, p.length & 255]), p]))); vAt += k; n -= k; }
+}, 10);
+const vsrv = createServer((_, r) => r.end('Apex fake camera'));
+vsrv.on('upgrade', (q, s) => {
+  s.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')}\r\n\r\n`);
+  viewers.add(s); s.on('data', (b) => { if ((b[0] & 15) === 8) s.end(); }); s.on('close', () => viewers.delete(s)); s.on('error', () => viewers.delete(s));
+});
+vsrv.listen(port + 1);
 
 const srv = createServer((_, r) => r.end('Apex fake board'));
 srv.on('upgrade', (q, s) => {
+  host = (q.headers.host ?? 'localhost').replace(/:\d+$/, '');          // the address the phone knows this PC by
   const key = createHash('sha1').update(q.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64');
   s.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${key}\r\n\r\n`);
   clients.add(s); s.write(frame(header()));
@@ -30,6 +68,7 @@ srv.on('upgrade', (q, s) => {
     if (op === 8) return s.end();
     if (op !== 1) return;
     const text = Buffer.from(b.subarray(at + 4, at + 4 + n)).map((c, i) => c ^ b[at + (i % 4)]).toString();
+    if (text[0] === 'V') return camCmd(text.slice(1));
     if (text[0] === 'X') return obd.command(text.slice(1).trim());           // to the OBD board
     if ((b[at + 4] ^ b[at]) === 85) { aidOk++; return all(`# aid ok=${aidOk} bad=0\n`); }       // U...: satellite data
     for (let i = 0; i < n; i++) { const c = String.fromCharCode(b[at + 4 + i] ^ b[at + (i % 4)]); if (c === 'F' || c === 'N') fast = c === 'F'; if ('hFN'.includes(c)) all(header()); }
