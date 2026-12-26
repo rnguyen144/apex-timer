@@ -5,7 +5,7 @@ import { db } from '../io/db';
 import type { LatLon } from '../core/types';
 import { Btn, C, Card, Empty, Item, num, Page, SERIES, T, useNav, useTick } from '../ui/kit';
 import { MapView, speedColor, type Trace } from '../ui/MapView';
-import { gpsLine, recLine, S, SU, trackGates, useDb, useTrail } from '../ui/parts';
+import { recLine, S, SU, trackGates, useDb, useTrail } from '../ui/parts';
 
 const chosen: string[] = [];     // saved drives shown on the map, kept while the app runs
 
@@ -23,7 +23,7 @@ export function MapScreen() {
     <View style={{ flex: 1 }}>
       <MapView traces={traces} tail={trail.tail} gates={gates} follow={home} fit={all.length ? all : undefined} fitKey={ids.join()} cars={here && live ? [{ at: here, hdg: engine.pos.hdg, color: C.accent }] : []} />
       <View style={{ position: 'absolute', left: 8, top: 8, gap: 6, alignItems: 'flex-start' }} pointerEvents="box-none">
-        {engine.fresh && s && s.fix >= 2 ? <View style={{ backgroundColor: 'rgba(18,22,28,0.86)', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 4 }}><Text style={[num, { fontSize: 28 }]}>{S(engine.speed, 0)}<Text style={T.dim}> {SU()}</Text></Text></View> : <View style={{ backgroundColor: 'rgba(18,22,28,0.86)', borderRadius: 9, padding: 8 }}><Text style={{ color: gpsLine().color }}>{gpsLine().text}</Text></View>}
+        {engine.fresh && s && s.fix >= 2 ? <View style={{ backgroundColor: 'rgba(18,22,28,0.86)', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 4 }}><Text style={[num, { fontSize: 28 }]}>{S(engine.speed, 0)}<Text style={T.dim}> {SU()}</Text></Text></View> : <View style={{ backgroundColor: 'rgba(18,22,28,0.86)', borderRadius: 9, padding: 8 }}><Text style={T.dim}>No position yet</Text></View>}
         <Btn small title={ids.length ? `Saved drives (${ids.length})` : 'Saved drives'} onPress={() => nav.push('Show on the map', <PickDrives />)} />
         {engine.source ? <Btn small title={live ? 'Hide live trail' : 'Show live trail'} onPress={() => setLive(!live)} /> : null}
       </View>

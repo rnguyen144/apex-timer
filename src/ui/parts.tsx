@@ -56,15 +56,18 @@ export function bestResult(s: Summary) {
 }
 /** The times worth showing in a list row. */
 export function headline(s: Summary): { big: string; sub: string } {
+  if (s.auto) return { big: s.dist !== undefined ? longDist(s.dist) : '', sub: `${lapTime(s.dur, 0)}, top ${S(s.vmax ?? 0, 0)} ${SU()}` };
   if (s.kind === 'lap') return { big: s.bestLap ? lapTime(s.bestLap) : '--', sub: `${s.trackName}, ${s.laps} lap${s.laps === 1 ? '' : 's'}` };
   const b = bestResult(s), show = db.settings.tests.filter((t) => s.res[t]).slice(0, 4).map((t) => `${s.res[t].label} ${db.timeOf(s.res[t]).toFixed(2)}`);
   return { big: b ? `${db.timeOf(b).toFixed(2)} s` : '--', sub: show.join('   ') };
 }
 export function recLine(s: Summary) {
   const h = headline(s), b = bestResult(s);
-  return { title: s.kind === 'lap' ? s.trackName : b?.label ?? s.title, right: h.big, sub: `${when(s.date)}, ${s.driver ? s.driver + ', ' : ''}${s.carName}${s.mine ? '' : ' (imported)'}${isDemo(s) ? ' (demo)' : ''}${s.video ? ', video' : ''}\n${s.kind === 'lap' ? `${s.laps} lap${s.laps === 1 ? '' : 's'}` : h.sub}${b && !b.ok ? '  Not valid' : ''}` };
+  return { title: s.auto ? 'Drive' : s.kind === 'lap' ? s.trackName : b?.label ?? s.title, right: h.big, sub: `${when(s.date)}, ${s.driver ? s.driver + ', ' : ''}${s.carName}${s.mine ? '' : ' (imported)'}${isDemo(s) ? ' (demo)' : ''}${s.car ? ', engine data' : ''}${s.video ? ', video' : ''}\n${s.auto ? h.sub : s.kind === 'lap' ? `${s.laps} lap${s.laps === 1 ? '' : 's'}` : h.sub}${b && !b.ok ? '  Not valid' : ''}` };
 }
 
+/** What the maths needs to know about the car of a recording. */
+export const carOf = (r: Rec) => { const c = db.cars.find((x) => x.id === r.carId); return { weightKg: c?.weightKg ?? 1500, gears: c?.obd?.gears }; };
 export const isDemo = (s: Summary) => s.source.startsWith('Demo');
 /** What bests and rankings look at: simulated runs only count while trying the demo, or when there is nothing else. */
 export function counted(): Summary[] {

@@ -21,11 +21,17 @@ export interface Settings {
   mount: MountState | null; latency: number;
   /** Where the board last had a good fix. */
   place: { lat: number; lon: number; at: number } | null;
+  /** What to connect to when the app opens. */
+  source: 'board' | 'phone' | '';
+  /** Log every drive by itself. */
+  autoLog: boolean;
+  /** Channels on the live screen, and those charted for a run, a lap session and a drive. */
+  dash: string[]; views: Partial<Record<'drag' | 'lap' | 'drive', string[]>>; axis: 't' | 'd'; colorBy: string;
 }
 const DEFAULTS: Settings = {
   units: 'imperial', rollout: true, voice: true, url: BOARD_URL, driver: '', carId: 'car1',
   tests: ['60ft', 'eighth', 'quarter', '0-60', '0-100', '60-130', '0-100k', '100-200k', '60-0', '100-0k'], custom: [], trackId: '', layer: 'satellite', weather: null, correct: false,
-  imu: true, mount: null, latency: LATENCY, place: null,
+  imu: true, mount: null, latency: LATENCY, place: null, source: '', autoLog: true, dash: [], views: {}, axis: 't', colorBy: 'speed',
 };
 
 export interface Best { on: number; off: number; end: number; dist: number; ok: boolean; label: string }
@@ -33,6 +39,8 @@ export interface Summary {
   id: string; kind: 'drag' | 'lap'; date: number; title: string; carId: string; carName: string; driver: string; mine: boolean; source: string;
   brake: boolean; res: Record<string, Best>;
   trackId: string; trackName: string; bestLap: number | null; laps: number; video: boolean; ratio: number | null;
+  /** Newer recordings only: logged by itself, car values inside, length (s), distance (m), top speed (m/s). */
+  auto?: boolean; car?: boolean; dur?: number; dist?: number; vmax?: number;
 }
 
 const json = <T,>(name: string, dflt: T): T => { try { const t = readText(name); return t ? JSON.parse(t) : dflt; } catch { return dflt; } };
@@ -48,7 +56,8 @@ export function summarize(r: Rec, custom: Test[] = []): Summary {
   } else best = bestLap(r.laps)?.time ?? null;
   return { id: r.id, kind: r.kind, date: r.date, title: title(r), carId: r.carId, carName: r.carName, driver: r.driver, mine: r.mine, source: r.source,
            brake: r.kind === 'drag' && r.brake, res, trackId: r.kind === 'lap' ? r.track.id : '', trackName: r.kind === 'lap' ? r.track.name : '',
-           bestLap: best, laps: r.kind === 'lap' ? r.laps.length : 0, video: !!r.video, ratio: r.weather?.ratio ?? null };
+           bestLap: best, laps: r.kind === 'lap' ? r.laps.length : 0, video: !!r.video, ratio: r.weather?.ratio ?? null,
+           auto: r.kind === 'lap' && !!r.auto, car: !!r.ch, dur: r.samples[r.samples.length - 1].t - r.samples[0].t, dist: r.samples.reduce((a, x, i) => (i ? a + ((x.v + r.samples[i - 1].v) / 2) * (x.t - r.samples[i - 1].t) : 0), 0), vmax: r.samples.reduce((a, x) => Math.max(a, x.v), 0) };
 }
 
 /** The board moved to a new address; whoever still has the old standard one follows it. */

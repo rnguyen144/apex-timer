@@ -19,11 +19,12 @@ const KINDS: [SourceKind, string, string][] = [
 
 export function DeviceScreen() {
   useTick(4);
+  const [more, setMore] = React.useState(false);
   const [url, setUrl] = React.useState(db.settings.url);
   const e = engine, s = e.source, st = s?.status, l = e.last, g = gpsLine();
   return (
     <Page>
-      <Card title={s ? s.name : 'Choose a GPS'} right={s ? <Btn small title="Disconnect" onPress={() => e.disconnect()} /> : null}>
+      <Card title={s ? s.name : 'Choose a GPS'} right={s ? <Btn small title="Disconnect" onPress={() => e.leave()} /> : null}>
         <Text style={{ color: g.color, fontWeight: '600', marginBottom: 8 }}>{g.text}</Text>
         {KINDS.filter(([k]) => k !== s?.kind).map(([k, name, sub]) => <React.Fragment key={k}><Btn title={name} kind={!s && k === 'board' ? 'main' : 'plain'} onPress={() => e.connect(k)} style={{ marginTop: 6 }} /><Text style={[T.dim, { marginTop: 4, marginBottom: 8 }]}>{sub}</Text></React.Fragment>)}
       </Card>
@@ -57,6 +58,8 @@ export function DeviceScreen() {
         </Card>
       ) : null}
       {s?.kind === 'board' && st ? <MotionCard /> : null}
+      <Btn small style={{ alignSelf: 'flex-start', marginBottom: 12 }} title={more ? 'Less' : 'More: quick start data, raw recording, address'} onPress={() => setMore(!more)} />
+      {more ? <>
       <RawCard />
       <OrbitCard />
       <Card title="Board address">
@@ -66,6 +69,7 @@ export function DeviceScreen() {
           <Btn small title="Back to normal" onPress={() => { setUrl(BOARD_URL); db.set({ url: BOARD_URL }); }} />
         </Row>
       </Card>
+      </> : null}
       {tileStats.pending ? <Text style={T.dim}>{tileStats.pending} map tiles still downloading</Text> : null}
     </Page>
   );

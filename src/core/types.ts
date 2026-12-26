@@ -1,3 +1,5 @@
+import type { Channels } from './cardata.ts';
+import type { CarObd } from './obd.ts';
 // Shared data types. Everything is SI (m, s, m/s) and degrees; units are applied only for display.
 
 export interface Sample {
@@ -57,11 +59,13 @@ interface RecBase {
   mine: boolean;               // false = imported from someone else
   weather: Weather | null;
   video?: Clip | null;
+  /** Values from the car during the recording, by channel. */
+  ch?: Channels;
 }
 export interface DragRec extends RecBase { kind: 'drag'; brake: boolean; standing: boolean; tests: Test[]; results: Result[]; samples: Sample[];
   /** Times from the GPS alone, when `samples` were worked out with the motion sensor. */
   gpsOnly?: Record<string, number> }
-export interface LapRec extends RecBase { kind: 'lap'; track: Track; laps: Lap[]; samples: Sample[] }
+export interface LapRec extends RecBase { kind: 'lap'; track: Track; laps: Lap[]; samples: Sample[]; /** Logged by itself, without the lap timer. */ auto?: boolean }
 export type Rec = DragRec | LapRec;
 
-export interface Car { id: string; name: string; year: string; power: string; weightKg: number; drive: string; tires: string; mods: string; photo: string }
+export interface Car { id: string; name: string; year: string; power: string; weightKg: number; drive: string; tires: string; mods: string; photo: string; /** Shift light, rpm. */ redline?: number; obd?: CarObd }

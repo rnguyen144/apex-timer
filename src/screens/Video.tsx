@@ -7,7 +7,7 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { engine } from '../engine';
 import { db, newId } from '../io/db';
 import { fileUri, keepFile, pickVideo, shareText, shareUri } from '../io/files';
-import { fileName, overlayAt, toAss, type Overlay } from '../core/export';
+import { carLine, fileName, overlayAt, toAss, type Overlay } from '../core/export';
 import { bounds, worldPx } from '../core/geo';
 import { prepareAccel } from '../core/drag';
 import { gForces, sampleAt } from '../core/trace';
@@ -25,7 +25,7 @@ function OverlayView({ o, map }: { o: Overlay; map?: React.ReactNode }) {
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, { padding: 12, justifyContent: 'space-between' }]}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-        <Text style={[num, shadow, { fontSize: 15, flex: 1 }]}>{o.line}</Text>
+        <Text style={[num, shadow, { fontSize: 15, flex: 1 }]}>{o.line}{o.car ? `${o.line ? '\n' : ''}${o.car}` : ''}</Text>
         {map}
       </View>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end' }}>
@@ -52,6 +52,7 @@ function MiniMap({ samples, at }: { samples: Sample[]; at: Sample | null }) {
 function liveOverlay(): Overlay {
   const e = engine, s = e.fresh ? e.last : null, u = db.settings.units, g = s ? e.g : null;
   const o: Overlay = { speed: s ? S(e.speed, 0) : '--', unit: speedUnit(u), gLon: g?.lon ?? 0, gLat: g?.lat ?? 0, clock: '', line: '' };
+  if (e.car.on) o.car = carLine((id) => e.car.get(id), e.value('gear'));
   if (e.lap) {
     const l = e.lap, last = l.laps[l.laps.length - 1];
     o.clock = l.running && s ? lapTime(l.elapsed(s.t), 1) : '-:--';

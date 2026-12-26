@@ -1,6 +1,10 @@
 // The live side of the app: GPS source -> drag detector / lap timer -> saved recordings.
 // It runs whatever screen is open; screens read it several times a second.
 import * as Speech from 'expo-speech';
+import { bytes, chosen, defsFor, dtcs, plan, pollText, sum, supported, vinOf, type CarObd, type Def } from './core/obd';
+import { CarData, parseCar } from './core/cardata';
+import { findGears, gearOf, wheelPower } from './core/channels';
+import { alarm, ALARMS, BASE, DASH, WORKED } from './core/live';
 import { analyze, isBrake, RunDetector, type Pull } from './core/drag';
 import { distM, gateCentre, makeGate } from './core/geo';
 import { Mount, type Imu, type V3 } from './core/mount';
@@ -20,6 +24,7 @@ import { BoardSource, DemoSource, PhoneSource, type Source, type SourceKind } fr
 export const FREE: Track = { id: '', name: 'Free drive', closed: true, start: makeGate(0, 0, 0, 1), finish: null, sectors: [] };
 const IMU_KEEP = 200;       // s of motion readings kept, for the longest run
 const RAW_MAX = 220000;     // lines of a raw recording: over half an hour, some 13 MB
+const DRIVE = { start: 3, step: 0.08, rest: 120, gap: 30, max: 3600, min: 200 };      // logging drives: m/s, s, s, s, s, m
 const BEST_ERROR = 1.5;    // m: what the receiver's data sheet promises under open sky
 
 class Engine {
@@ -54,15 +59,32 @@ class Engine {
   private lapId = '';
   private lapSaved = 0;
 
+  // car
+  readonly car = new CarData();         // from the OBD board
+  readonly base = new CarData();        // from GPS and sensor, for the live charts
+  scanning = false;
+  private carKey = ''; private carSent = 0; private carText = ''; private scanned = '';
+  // the drive being logged by itself
+  drive: { id: string; samples: Sample[]; rest: number; saved: number } | null = null;
+  private lead: Sample[] = [];          // the seconds before it
+  private warned: Record<string, number> = {};
+
+  constructor() { db.sub(() => this.setCar()); }
+
+  /** When the app opens: the same as last time. */
+  resume() { if (!this.source && db.settings.source) this.connect(db.settings.source); }
+
   connect(kind: SourceKind) {
     this.disconnect();
+    if (kind === 'board' || kind === 'phone') { if (db.settings.source !== kind) db.set({ source: kind }); }
+    this.car.clear(); this.base.clear(); this.base.setDefs([...BASE], []); this.carKey = ''; this.scanned = ''; this.lead = []; this.setCar();
     this.det.reset();
     this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.last = null; this.wallOff = NaN; this.live = [];
     this.dropImu();
     this.nav.latency = db.settings.latency;
     void orbits.refresh();
     const on = (s: Sample, us?: number) => this.onSample(s, us);
-    this.source = kind === 'board' ? new BoardSource(db.settings.url, on, (us, a, g) => this.onImu(us, a, g), () => { void this.aid(); }) : kind === 'phone' ? new PhoneSource(on) : new DemoSource(kind, on);
+    this.source = kind === 'board' ? new BoardSource(db.settings.url, on, (us, a, g) => this.onImu(us, a, g), (l) => this.onCar(l), () => { void this.aid(); }) : kind === 'phone' ? new PhoneSource(on) : new DemoSource(kind, on, (l) => this.onCar(l));
     if (kind === 'demo-lap' && !db.tracks.some((t) => t.id === 'demo')) db.saveTrack(simLaps({ pace: [1] }).track);
     if (kind === 'demo-lap') db.set({ trackId: 'demo' });
   }
@@ -83,7 +105,9 @@ class Engine {
     this.raw = null;
     return t;
   }
-  disconnect() { if (this.lap) this.stopLaps(); this.det.finish(); this.source?.stop(); this.source = null; this.det.reset(); }
+  /** The user's own wish: don't come back by itself next time. */
+  leave() { this.disconnect(); if (db.settings.source) db.set({ source: '' }); }
+  disconnect() { if (this.lap) this.stopLaps(); this.endDrive(); this.det.finish(); this.source?.stop(); this.source = null; this.det.reset(); }
   get fresh() { return !!this.last && Date.now() - this.lastAt < 1500; }
   /** Readings from the motion sensor are coming in. */
   get imuOn() { return db.settings.imu && Date.now() - this.imuAt < 1000 && this.clock.ok; }
@@ -91,9 +115,9 @@ class Engine {
   get fused() { return this.imuOn && this.nav.ready && this.nav.age < 1; }
   /** Speed to show. */
   get speed() { return this.imuOn && this.nav.still ? 0 : this.fused ? this.nav.speed : this.last?.v ?? NaN; }
-  /** Forward and leftward g to show, from the sensor when it can, else from the GPS readings. */
+  /** Forward and rightward g to show, from the sensor when it can, else from the GPS readings. */
   get g(): { lon: number; lat: number } | null {
-    if (this.fused) return { lon: this.nav.gLon, lat: this.nav.gLat };
+    if (this.fused) return { lon: this.nav.gLon, lat: -this.nav.gLat };
     if (this.recent.length < 4) return null;
     const g = gForces(this.recent, 0.25), i = this.recent.length - 3;
     return { lon: g.lon[i], lat: g.lat[i] };
@@ -148,8 +172,8 @@ class Engine {
 
   private onSample(s: Sample, us?: number) {
     const now = Date.now();
+    if (us !== undefined && this.clock.feed(us, s.t)) this.dropImu(), this.clock.feed(us, s.t);
     if (us !== undefined && db.settings.imu) {
-      if (this.clock.feed(us, s.t)) this.dropImu(), this.clock.feed(us, s.t);
       this.nav.feedGps(s);
       if (this.imuOn) {
         this.saveMount();
@@ -158,7 +182,7 @@ class Engine {
       }
     }
     if (s.fix >= 3 && s.hacc < 50 && now - (db.settings.place?.at ?? 0) > 600e3) db.set({ place: { lat: s.lat, lon: s.lon, at: now } });
-    if (this.last && s.t < this.last.t) { this.det.reset(); this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.wallOff = NaN; if (this.lap) this.stopLaps(); }
+    if (this.last && s.t < this.last.t) { this.det.reset(); this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.wallOff = NaN; if (this.lap) this.stopLaps(); this.endDrive(); this.base.clear(); this.base.setDefs([...BASE], []); }
     this.last = s; this.lastAt = now;
     const off = now / 1000 - s.t;
     if (!(off > this.wallOff)) this.wallOff = off;
@@ -172,11 +196,138 @@ class Engine {
       this.recent = [...this.recent.slice(-7), s];
       this.trail.add(this.pos.at!, this.pos.still ? 0 : s.v);
     }
+    this.feedBase(s);
     try {
       if (this.lap) this.lap.feed(s);
-      else if (this.armed) this.feedDrag(s);
+      else { this.feedDrive(s); if (this.armed) this.feedDrag(s); }
     } catch (e: any) { this.error = String(e?.message ?? e); }
   }
+
+  // ---- values
+  private feedBase(s: Sample) {
+    const g = this.g, at = Date.now(), put = (id: string, v: number) => { if (Number.isFinite(v)) this.base.put(DEF[id], v, s.t, at); };
+    put('sats', s.sats); put('hacc', this.posError); put('sacc', s.sacc);
+    if (s.fix < 1) return;
+    const v = this.speed; put('speed', v); put('alt', s.alt); if (s.v > 1) put('hdg', s.hdg);
+    if (g) { put('glon', g.lon); put('glat', g.lat); put('power', wheelPower([{ ...s, v }], [g.lon], db.car.weightKg)[0]); }
+    const rpm = this.rpm, gears = db.car.obd?.gears;
+    if (gears?.length && Number.isFinite(rpm)) put('gear', gearOf(rpm, v, gears));
+    const map = this.car.get('map'); if (Number.isFinite(map)) { const b = this.car.get('baro'); put('boost', map - (Number.isFinite(b) ? b : 101)); }
+    const lam = [this.car.get('lam1'), this.car.get('lam1b')].find(Number.isFinite); if (lam !== undefined) put('afr', lam * 14.7);
+    for (const id in ALARMS) if (alarm(id, this.car.get(id), rpm) && at - (this.warned[id] ?? 0) > 60000) { this.warned[id] = at; this.say(ALARMS[id].say); }
+    if (v > 3) put('slipr', ((this.car.get('p987.wrl') + this.car.get('p987.wrr')) / 2 / v - 1) * 100);
+  }
+  get rpm() { const x = this.car.get('rpm'); return Number.isFinite(x) ? x : this.car.get('p987.rpm'); }
+  private of(id: string) { return id in DEF ? this.base : this.car; }
+  value(id: string) { return this.of(id).get(id); }
+  tail(id: string, secs: number) { return this.of(id).tail(id, secs); }
+  peak(id: string) { return this.of(id).max.get(id) ?? null; }
+  resetPeaks() { this.car.resetPeaks(); this.base.resetPeaks(); }
+  /** Everything the live screen can show right now. */
+  get liveDefs(): Def[] {
+    const has = (id: string) => this.base.now.has(id);
+    return [...BASE, ...WORKED.filter((d) => has(d.id)), ...this.car.list];
+  }
+  get dash(): string[] { const d = this.liveDefs, ok = (id: string) => d.some((x) => x.id === id && (id in DEF || this.car.now.has(id))); return db.settings.dash.length ? db.settings.dash : DASH.filter(ok).slice(0, 9); }
+
+  // ---- car: the board asks, the app says what
+  private setCar() {
+    const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single]);
+    if (key === this.carKey) return;
+    this.carKey = key;
+    const defs = chosen(o), polls = plan(defs, o);
+    this.car.setDefs(defs, polls);
+    // before the car has said what it supports, ask only for what practically every car has
+    this.carText = pollText(o?.pids ? polls : plan(defs.filter((d) => ['rpm', 'throttle', 'coolant', 'iat'].includes(d.id) || d.tx !== '0'), o));
+    this.carSent = 0;
+  }
+  private carTime = (us: number) => (this.source?.kind.startsWith('demo') ? us / 1e6 : this.clock.ok ? this.clock.at(us, this.nav.latency) : NaN);
+  private onCar(l: string) {
+    if (l[0] === 'O') { this.car.line(l, this.carTime); return; }
+    if (!l.includes(' fw=')) return;
+    parseCar(l, this.car.status);
+    const now = Date.now(), want = sum(this.carText);
+    if (this.car.status.cfg !== want && now - this.carSent > 2500) { this.carSent = now; this.source?.send(`XP${want};${this.carText}\n`); }
+    if (this.car.status.state === 'ok' && !db.car.obd?.pids && this.scanned !== db.car.id && !this.scanning) { this.scanned = db.car.id; void this.scan(); }
+  }
+  /** One question to the car; null = no answer. */
+  async ask(tx: string, rx: string, req: string, ms = 1800): Promise<number[] | null> {
+    const s = this.source;
+    if (!s || !this.car.linked) return null;
+    return new Promise((done) => {
+      const end = (b: number[] | null) => { clearTimeout(t); if (this.car.onAnswer === on) this.car.onAnswer = null; done(b); }, t = setTimeout(() => end(null), ms);
+      const on = (x: string, q: string, b: number[] | null) => { if (x === tx && q === req) end(b); };
+      this.car.onAnswer = on;
+      s.send(`XQ${tx},${rx},${req}\n`);
+    });
+  }
+  /** Find out what this car can tell. */
+  async scan(): Promise<string> {
+    if (this.scanning) return '';
+    if (!this.car.on) return 'The car doesn\'t answer yet. Is the ignition on?';
+    this.scanning = true;
+    const id = db.car.id;
+    try {
+      const pids: string[] = [];
+      for (const p of ['00', '20', '40', '60']) {
+        const b = (await this.ask('0', '0', '01' + p)) ?? (await this.ask('0', '0', '01' + p));
+        if (!b) { if (p === '00') return 'The car didn\'t say what it supports. Try again.'; break; }
+        pids.push(...supported(b));
+        if (!pids.includes((parseInt(p, 16) + 32).toString(16).toUpperCase())) break;
+      }
+      const two = pids.filter((p) => ['0C', '0D', '11', '05'].includes(p)).slice(0, 2), b = two.length === 2 ? await this.ask('0', '0', '01' + two.join('')) : null;
+      const both = !!b && b[0] === 0x41 && b.length > 5 && b[1] === parseInt(two[0], 16) && b.slice(3).includes(parseInt(two[1], 16));
+      const v = await this.ask('0', '0', '0902'), vin = v ? vinOf(v) : '';
+      const c = db.cars.find((x) => x.id === id);
+      if (c) db.saveCar({ ...c, obd: { ...c.obd, pids, single: !both, ...(vin ? { vin } : {}) } });
+      return '';
+    } finally { this.scanning = false; }
+  }
+  /** Fault codes: stored, not yet confirmed, permanent. null = the car gave no answer to that. */
+  async faults(): Promise<{ stored: string[] | null; pending: string[] | null; permanent: string[] | null }> {
+    const get = async (r: string) => { const b = await this.ask('0', '0', r, 2500); return b && b[0] === (bytes(r)![0] | 0x40) ? dtcs(b) : null; };
+    return { stored: await get('03'), pending: await get('07'), permanent: await get('0A') };
+  }
+  saveObd(p: Partial<CarObd>) { db.saveCar({ ...db.car, obd: { ...db.car.obd, ...p } }); }
+  get allDefs(): Def[] { return defsFor(db.car.obd); }
+  private learnGears(r: Rec) {
+    const rpm = r.ch?.rpm ?? r.ch?.['p987.rpm'];
+    if (!rpm || db.car.obd?.gears || r.carId !== db.car.id) return;
+    const g = findGears(rpm, r.samples);
+    if (g) this.saveObd({ gears: g });
+  }
+
+  // ---- every drive is logged by itself
+  private feedDrive(s: Sample) {
+    if (!db.settings.autoLog) { if (this.drive) this.endDrive(); return; }
+    if (s.fix < 1) return;
+    const d = this.drive, list = d ? d.samples : this.lead, p = list[list.length - 1];
+    if (p && s.t - p.t < DRIVE.step) return;
+    if (!d) {
+      this.lead.push(s);
+      while (s.t - this.lead[0].t > 5) this.lead.shift();
+      if (s.v > DRIVE.start && p && p.v > DRIVE.start && s.fix >= 3) { this.drive = { id: newId(), samples: this.lead, rest: NaN, saved: Date.now() }; this.lead = []; this.keepCar(); }
+      return;
+    }
+    if (s.t - p.t > DRIVE.gap || s.t - d.samples[0].t > DRIVE.max) { this.endDrive(); return; }
+    d.samples.push(s);
+    if (s.v > 0.5) { d.rest = NaN; if (Date.now() - d.saved > 900e3) this.saveDrive(d); return; }
+    if (Number.isNaN(d.rest)) d.rest = s.t;
+    if (s.t - d.rest > DRIVE.rest) this.endDrive();
+    else if (s.t - d.rest > 8 && Date.now() - d.saved > 150e3) this.saveDrive(d);         // saving takes a moment, so while standing
+  }
+  private keepCar() { this.car.keep(Math.min(this.drive?.samples[0].t ?? Infinity, this.lap?.samples[0]?.t ?? (this.lap ? this.last?.t ?? Infinity : Infinity)) - 5); }
+  private saveDrive(d: NonNullable<Engine['drive']>): LapRec | null {
+    d.saved = Date.now();
+    let s = d.samples, m = 0;
+    if (!Number.isNaN(d.rest)) s = s.filter((x) => x.t < d.rest + 5);
+    for (let i = 1; i < s.length; i++) m += ((s[i].v + s[i - 1].v) / 2) * (s[i].t - s[i - 1].t);
+    if (m < DRIVE.min || s.length < 20) return null;
+    const rec: LapRec = { ...this.base_(s), id: d.id, kind: 'lap', auto: true, track: FREE, laps: [], samples: [...s], ch: this.car.slice(s[0].t, s[s.length - 1].t, 0.09) };
+    this.keep(rec); this.learnGears(rec);
+    return rec;
+  }
+  endDrive(): LapRec | null { const d = this.drive; this.drive = null; if (!d) return null; const r = this.saveDrive(d); this.keepCar(); return r; }
 
   // ---- drag
   private feedDrag(s: Sample) {
@@ -200,13 +351,13 @@ class Engine {
       this.nav.latency += 0.4 * (fine.latency - this.nav.latency); db.set({ latency: this.nav.latency });
     }
     if (!all.some((r) => db.settings.tests.includes(r.testId))) return;      // nothing the driver asked for
-    const rec: DragRec = { ...this.base(p.samples), kind: 'drag', brake: p.brake, standing: p.standing, tests, results: all, samples, ...(fine ? { gpsOnly: Object.fromEntries(plain.map((r) => [r.testId, r.time])) } : {}) };
+    const rec: DragRec = { ...this.base_(p.samples), kind: 'drag', brake: p.brake, standing: p.standing, tests, results: all, samples, ch: this.car.slice(samples[0].t, samples[samples.length - 1].t), ...(fine ? { gpsOnly: Object.fromEntries(plain.map((r) => [r.testId, r.time])) } : {}) };
     this.keep(rec);
-    this.lastRun = rec;
+    this.lastRun = rec; this.learnGears(rec);
     if (p.brake) { const r = all.find((x) => db.settings.tests.includes(x.testId))!; this.say(`${spoken(r.label)}, ${r.time.toFixed(2)} seconds`); }
   }
 
-  private base(s: Sample[]) {
+  private base_(s: Sample[]) {
     const c = db.car, w = db.settings.weather;
     return { id: newId(), date: Math.round((s[0].t + this.wallOff) * 1000), wallOff: this.wallOff, carId: c.id, carName: c.name, driver: db.settings.driver, note: '',
              source: this.source?.name ?? '', mine: true, video: null, weather: w && Date.now() - w.at < 3 * 3600e3 ? w : null };
@@ -216,9 +367,10 @@ class Engine {
   // ---- laps
   startLaps(track: Track | null) {
     if (this.lap) this.stopLaps();
+    this.endDrive();
     this.det.finish(); this.det.reset(); this.live = [];
     this.lap = new LapTimer(track ?? FREE, (e) => this.onLap(e));
-    this.lapStarted = this.lapSaved = Date.now(); this.lapId = newId();
+    this.lapStarted = this.lapSaved = Date.now(); this.lapId = newId(); this.keepCar();
     this.lapMsg = track ? 'Cross the start line to begin' : 'Recording without a track';
     if (track) this.useBest(track);
   }
@@ -237,12 +389,12 @@ class Engine {
   refOf(s: Sample[], t0: number, t1: number) { return new RefLap(s, t0, t1); }
   stopLaps(): LapRec | null {
     const lt = this.lap;
-    this.lap = null;
+    this.lap = null; this.keepCar();
     return lt && lt.samples.length >= 20 ? this.saveLaps(lt) : null;
   }
   private saveLaps(lt: LapTimer): LapRec {
-    const rec: LapRec = { ...this.base(lt.samples), id: this.lapId, kind: 'lap', track: lt.track, laps: [...lt.laps], samples: [...lt.samples] };
-    this.keep(rec);
+    const rec: LapRec = { ...this.base_(lt.samples), id: this.lapId, kind: 'lap', track: lt.track, laps: [...lt.laps], samples: [...lt.samples], ch: this.car.slice(lt.samples[0].t, lt.samples[lt.samples.length - 1].t) };
+    this.keep(rec); this.learnGears(rec);
     this.lapSaved = Date.now();
     return rec;
   }
@@ -280,6 +432,7 @@ class Engine {
   dispose() { this.disconnect(); }
 }
 
+const DEF: Record<string, Def> = Object.fromEntries([...BASE, ...WORKED].map((d) => [d.id, d]));
 const spoken = (l: string) => l.replace('-', ' to ').replace('1/4 mile', 'quarter mile').replace('1/8 mile', 'eighth mile').replace('1/2 mile', 'half mile').replace(/ ft$/, ' foot').replace(/ (mph|km\/h)$/, '');
 const spokenLap = (s: number) => { const n = Math.round(s * 100), m = Math.floor(n / 6000); return `${m ? `${m} ${((n % 6000) / 100).toFixed(2)}` : (n / 100).toFixed(2)}`; };
 

@@ -3,16 +3,14 @@ import { Platform, Text, View } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
 import { analyze, isBrake, STANDARD_TESTS } from '../core/drag';
 import { alignRuns } from '../core/compare';
-import { gForces, interp, sampleAt } from '../core/trace';
+import { gForces } from '../core/trace';
 import { correctedSpeed, correctedTime, trapHp } from '../core/weather';
-import type { DragRec, LatLon, Rec } from '../core/types';
-import { speedVal } from '../core/units';
+import type { DragRec, Rec } from '../core/types';
 import { db } from '../io/db';
 import { shareUri } from '../io/files';
-import { Chart } from '../ui/Chart';
+import { DataView } from '../ui/DataView';
 import { attempt, Btn, C, Card, confirm, Empty, Field, Item, num, Page, Row, SERIES, Stat, T, Toggle, useNav } from '../ui/kit';
-import { MapView } from '../ui/MapView';
-import { bestOf, D, DU, Exports, recLine, S, SU, TableRow, useDb, when } from '../ui/parts';
+import { bestOf, carOf, D, DU, Exports, recLine, S, SU, TableRow, useDb, when } from '../ui/parts';
 import { CompareScreen } from './Compare';
 import { ReplayScreen } from './Replay';
 import { VideoCard } from './Video';
@@ -44,19 +42,12 @@ export function RecFooter({ r }: { r: Rec }) {
 
 function Detail({ r }: { r: DragRec }) {
   const nav = useNav(), slip = useRef<React.ComponentRef<typeof View>>(null), st = db.settings;
-  const [cur, setCur] = useState<number | null>(null);
   const tests = useMemo(() => [...STANDARD_TESTS, ...r.tests.filter((t) => t.custom), ...st.custom.filter((c) => !r.tests.some((t) => t.id === c.id))], [r, st.custom]);
   const res = useMemo(() => analyze(r.samples, tests.filter((t) => isBrake(t) === r.brake), { rollout: st.rollout }), [r, tests, st.rollout]);
   const a = useMemo(() => alignRuns([r])[0], [r]);
-  const w = st.correct && !r.brake ? r.weather : null, u = st.units;
+  const w = st.correct && !r.brake ? r.weather : null;
   const g = useMemo(() => gForces(a.s), [a]);
-  const lines = useMemo(() => [{ label: 'Speed', color: SERIES[0], x: a.t, y: a.v.map((v) => speedVal(v, u)) }], [a, u]);
-  const gl = useMemo(() => [{ label: 'Accel', color: SERIES[1], x: a.t, y: g.lon }], [a, g]);
-  const hgt = useMemo(() => { const ok = a.s.every((s) => Number.isFinite(s.vd)); let h = 0; return [{ label: 'Height', color: SERIES[2], x: a.t, y: a.s.map((s, i) => { if (!ok) return (s.alt - a.s[0].alt) * (u === 'imperial' ? 3.28084 : 1); if (i) h -= ((s.vd + a.s[i - 1].vd) / 2) * (s.t - a.s[i - 1].t); return h * (u === 'imperial' ? 3.28084 : 1); }) }]; }, [a, u]);
-  const pts = useMemo(() => a.s.map((s) => [s.lat, s.lon] as LatLon), [a]);
-  const traces = useMemo(() => [{ pts, color: SERIES[0], v: a.v, width: 5 }], [pts, a]);
   const q = res.find((x) => x.testId === 'quarter'), car = db.cars.find((c) => c.id === r.carId);
-  const at = cur !== null ? sampleAt(a.s, a.t0 + cur) : null;
   const top = Math.max(...a.v), peakG = r.brake ? Math.min(...g.lon) : Math.max(...g.lon);
   const why = [...new Set(res.flatMap((x) => x.why))];
   const gpsOnly = r.gpsOnly && !w ? 'GPS alone would have said ' + st.tests.filter((t) => r.gpsOnly![t] && res.some((x) => x.testId === t)).slice(0, 4).map((t) => { const x = res.find((q) => q.testId === t)!; return `${x.label} ${(r.gpsOnly![t] + (x.rollout === r.results.find((q) => q.testId === t)?.rollout ? 0 : NaN)).toFixed(3)}`; }).filter((t) => !t.endsWith('NaN')).join(', ') : '';
@@ -99,13 +90,7 @@ function Detail({ r }: { r: DragRec }) {
         {r.standing && !r.brake ? <Toggle label="1 ft rollout" value={st.rollout} onChange={(rollout) => db.set({ rollout })} /> : null}
         {!r.brake && r.weather ? <Toggle label="Correct to sea-level air" sub="Estimate, for engines without a turbo" value={st.correct} onChange={(correct) => db.set({ correct })} /> : null}
       </Card>
-      <Card title="Drag along a chart to read values">
-        <Chart title="Speed" lines={lines} unit={SU()} xUnit="s" cursor={cur} onCursor={setCur} zero />
-        <Chart title="Acceleration" lines={gl} unit="g" xUnit="s" cursor={cur} onCursor={setCur} height={130} digits={2} zero />
-        <Chart title="Height" lines={hgt} unit={DU()} xUnit="s" cursor={cur} onCursor={setCur} height={110} />
-        {cur !== null ? <Text style={T.dim}>Distance {D(interp(a.t, a.d, cur))} {DU()}</Text> : null}
-      </Card>
-      <MapView height={280} style={{ marginBottom: 12 }} traces={traces} fit={pts} fitKey={r.id} cars={at ? [{ at: [at.lat, at.lon], hdg: at.hdg, color: SERIES[0] }] : []} />
+      <DataView kind="drag" samples={r.samples} ch={r.ch} {...carOf(r)} zero={a.t0} mapKey={r.id} />
       <RecFooter r={r} />
     </Page>
   );

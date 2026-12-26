@@ -5,13 +5,19 @@ import { StatusBar } from 'expo-status-bar';
 import { useKeepAwake } from 'expo-keep-awake';
 import { C, NavCtx, T, VisibleCtx, type Nav } from './src/ui/kit';
 import { orbits } from './src/io/orbits';
-import { DragScreen } from './src/screens/Drag';
-import { LapsScreen } from './src/screens/Laps';
+import Svg, { Path } from 'react-native-svg';
+import { engine } from './src/engine';
+import { StatusStrip } from './src/ui/Status';
+import { LiveScreen } from './src/screens/Live';
+import { TimingScreen } from './src/screens/Timing';
 import { MapScreen } from './src/screens/Map';
-import { HistoryScreen } from './src/screens/History';
-import { MoreScreen } from './src/screens/More';
+import { LogsScreen } from './src/screens/History';
+import { SetupScreen } from './src/screens/More';
 
-const TABS: [string, React.ComponentType][] = [['Drag', DragScreen], ['Laps', LapsScreen], ['Map', MapScreen], ['History', HistoryScreen], ['More', MoreScreen]];
+const TABS: [string, React.ComponentType, string][] = [
+  ['Live', LiveScreen, 'M4 17a9 9 0 1 1 16 0M12 14l4-5'], ['Timing', TimingScreen, 'M12 21a8 8 0 1 0 0-16a8 8 0 0 0 0 16M12 9v4l3 2M10 2h4'], ['Logs', LogsScreen, 'M4 4v16h16M7 15l4-5l3 3l5-7'],
+  ['Map', MapScreen, 'M9 4L3 6v14l6-2l6 2l6-2V4l-6 2zM9 4v14M15 6v14'], ['Setup', SetupScreen, 'M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h7M15 17h5M13 15v4'],
+];
 
 /** One broken screen must not take the timer down with it. */
 class Guard extends React.Component<{ children: React.ReactNode }, { err: string }> {
@@ -30,7 +36,7 @@ export default function App() {
   useKeepAwake();
   const [tab, setTab] = useState(0), [stack, setStack] = useState<{ key: number; title: string; node: React.ReactNode }[]>([]);
   const next = useRef(1);
-  useEffect(() => { void orbits.refresh(); }, []);              // while there is still internet
+  useEffect(() => { void orbits.refresh(); engine.resume(); }, []);              // while there is still internet
   const nav = useMemo<Nav>(() => ({
     push: (title, node) => { const key = next.current++; setStack((s) => [...s, { key, title, node }]); },
     pop: () => setStack((s) => s.slice(0, -1)),
@@ -47,14 +53,16 @@ export default function App() {
       <SafeAreaView style={{ flex: 1, backgroundColor: C.bg }}>
         <NavCtx.Provider value={nav}>
           {top ? <View style={st.head}><Pressable accessibilityRole="button" accessibilityLabel="Back" hitSlop={10} onPress={nav.pop} style={{ paddingRight: 14 }}><Text style={{ color: C.accent, fontSize: 17, fontWeight: '600' }}>‹ Back</Text></Pressable><Text style={[T.big, { fontSize: 17, flex: 1 }]} numberOfLines={1}>{top.title}</Text></View> : null}
+          {!top ? <StatusStrip /> : null}
           {/* covered screens stay mounted, so going back finds them as they were */}
           <View style={{ flex: 1 }}>
             <Layer key={'tab' + tab} show={!top}><Tab /></Layer>
             {stack.map((s) => <Layer key={s.key} show={s === top}>{s.node}</Layer>)}
           </View>
-          {!top ? <View style={st.tabs}>{TABS.map(([name], i) => (
-            <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{ selected: i === tab }} onPress={() => setTab(i)} style={{ flex: 1, alignItems: 'center', paddingVertical: 12, borderTopWidth: 3, borderTopColor: i === tab ? C.accent : 'transparent' }}>
-              <Text style={{ color: i === tab ? C.text : C.dim, fontSize: 14, fontWeight: '700' }}>{name}</Text>
+          {!top ? <View style={st.tabs}>{TABS.map(([name, , icon], i) => (
+            <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{ selected: i === tab }} onPress={() => setTab(i)} style={{ flex: 1, alignItems: 'center', paddingTop: 7, paddingBottom: 6, borderTopWidth: 3, borderTopColor: i === tab ? C.accent : 'transparent' }}>
+              <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={icon} stroke={i === tab ? C.accent : C.dim} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
+              <Text style={{ color: i === tab ? C.text : C.dim, fontSize: 12, fontWeight: '700', marginTop: 2 }}>{name}</Text>
             </Pressable>))}</View> : null}
         </NavCtx.Provider>
       </SafeAreaView>

@@ -21,21 +21,22 @@ export const importFiles = () => attempt('Could not import', async () => {
 
 export function useOpen() {
   const nav = useNav();
-  return (s: Summary) => (s.kind === 'drag' ? nav.push('Timeslip', <DragDetail id={s.id} />) : nav.push('Session', <LapDetail id={s.id} />));
+  return (s: Summary) => (s.kind === 'drag' ? nav.push('Timeslip', <DragDetail id={s.id} />) : nav.push(s.auto ? 'Drive' : 'Session', <LapDetail id={s.id} />));
 }
 
-export function HistoryScreen() {
+export function LogsScreen() {
   useDb();
   const nav = useNav(), open = useOpen();
-  const [kind, setKind] = useState<'all' | 'drag' | 'lap'>('all'), [q, setQ] = useState(''), [car, setCar] = useState(''), [sel, setSel] = useState<string[] | null>(null);
+  const [kind, setKind] = useState<'all' | 'drag' | 'lap' | 'drive'>('all'), [q, setQ] = useState(''), [car, setCar] = useState(''), [sel, setSel] = useState<string[] | null>(null);
   const cars = [...new Set(db.index.map((s) => s.carName))];
-  const list = db.index.filter((s) => (kind === 'all' || s.kind === kind) && (!car || s.carName === car) &&
+  const list = db.index.filter((s) => (kind === 'all' || (s.auto ? 'drive' : s.kind) === kind) && (!car || s.carName === car) &&
     (!q || `${s.title} ${s.carName} ${s.driver} ${s.trackName} ${when(s.date)} ${Object.values(s.res).map((r) => r.label).join(' ')}`.toLowerCase().includes(q.toLowerCase())));
   const picked = (sel ?? []).map((id) => db.index.find((s) => s.id === id)!).filter(Boolean);
   const compare = () => {
     if (new Set(picked.map((s) => s.kind)).size > 1) return say('Choose only runs or only lap sessions');
     if (picked[0].kind === 'drag' && new Set(picked.map((s) => s.brake)).size > 1) return say('Acceleration and braking can\'t be compared with each other');
     if (picked[0].kind === 'lap' && new Set(picked.map((s) => s.trackId)).size > 1) return say('Choose sessions on the same track');
+    if (picked.some((s) => s.auto)) return say('Drives have no laps to compare', 'Place a start line in the drive first.');
     if (picked.some((s) => s.kind === 'lap' && !s.bestLap)) return say('One of these sessions has no full lap');
     const e: Entry[] = picked.map((s) => { const r = db.load(s.id); return { id: s.id, lap: r?.kind === 'lap' ? bestLap(r.laps)?.n : undefined }; });
     nav.push('Compare', <CompareScreen entries={e} />); setSel(null);
@@ -46,9 +47,10 @@ export function HistoryScreen() {
       ListHeaderComponent={
         <View style={{ marginBottom: 8 }}>
           <Row style={{ marginBottom: 10 }}>
-            <Seg items={[['all', 'All'], ['drag', 'Runs'], ['lap', 'Laps']]} value={kind} onChange={setKind} />
+            <Seg items={[['all', 'All'], ['drag', 'Runs'], ['lap', 'Laps'], ['drive', 'Drives']]} value={kind} onChange={setKind} />
             <Btn small title={sel ? 'Cancel' : 'Select'} onPress={() => setSel(sel ? null : [])} />
             <Btn small title="Import" onPress={importFiles} />
+            <Btn small title="Rankings" onPress={() => nav.push('Rankings', <LeaderboardScreen />)} />
           </Row>
           {sel ? <Row style={{ marginBottom: 10 }}>
             <Btn title={`Compare ${sel.length || ''}`} kind="main" disabled={sel.length < 2} onPress={compare} />
@@ -58,8 +60,8 @@ export function HistoryScreen() {
           <Field label="Search" value={q} onChange={setQ} placeholder="Car, driver, track, test or date" />
           {cars.length > 1 ? <Row>{cars.map((c) => <Chip key={c} text={c} on={car === c} onPress={() => setCar(car === c ? '' : c)} />)}</Row> : null}
         </View>}
-      ListEmptyComponent={<Empty text={db.index.length ? 'Nothing matches.' : 'Runs and lap sessions are saved here by themselves.'} />}
-      renderItem={({ item: s }) => { const l = recLine(s), i = sel?.indexOf(s.id) ?? -1; return <Item title={l.title} sub={l.sub} mark={i >= 0 ? SERIES[i] : s.kind === 'lap' ? C.blue : C.line} right={<Text style={[num, { fontSize: 18 }]}>{l.right}</Text>} onPress={() => tap(s)} onLong={() => setSel([s.id])} />; }} />
+      ListEmptyComponent={<Empty text={db.index.length ? 'Nothing matches.' : 'Every drive, run and lap session is saved here by itself.'} />}
+      renderItem={({ item: s }) => { const l = recLine(s), i = sel?.indexOf(s.id) ?? -1; return <Item title={l.title} sub={l.sub} mark={i >= 0 ? SERIES[i] : s.auto ? C.line : s.kind === 'lap' ? C.blue : C.accent} right={<Text style={[num, { fontSize: 18 }]}>{l.right}</Text>} onPress={() => tap(s)} onLong={() => setSel([s.id])} />; }} />
   );
 }
 

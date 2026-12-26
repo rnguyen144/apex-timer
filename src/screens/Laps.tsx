@@ -9,7 +9,6 @@ import { Btn, C, Card, Empty, Item, num, Page, Row, say, SERIES, Stat, T, Toggle
 import { MapView } from '../ui/MapView';
 import { D, DU, S, SU, TableRow, trackGates, useDb, useTrail, when } from '../ui/parts';
 import { CameraScreen } from './Video';
-import { ConnBar } from './Drag';
 import { LapDetail } from './LapDetail';
 import { TracksScreen } from './Tracks';
 
@@ -21,7 +20,6 @@ function Start() {
   const last = db.index.find((s) => s.kind === 'lap' && s.mine);
   return (
     <Page>
-      <ConnBar />
       <Card title="Track">
         <Text style={T.big}>{t ? t.name : 'No track chosen'}</Text>
         <Text style={[T.dim, { marginBottom: 10 }]}>{t ? `${t.closed ? 'Circuit' : 'Point to point'}, ${t.sectors.length ? `${t.sectors.length + 1} sectors` : 'no sector lines'}` : 'Choose one, or drive and set the start line where you are.'}</Text>
@@ -30,7 +28,7 @@ function Start() {
           <Btn title="Start lap timer" kind="main" disabled={!t || !e.source} onPress={() => { if (t) { db.set({ trackId: t.id }); e.startLaps(t); } }} />
           <Btn title={t ? 'Change track' : 'Tracks'} onPress={() => nav.push('Tracks', <TracksScreen pick />)} />
         </Row>
-        {!e.source ? <Text style={[T.dim, { marginTop: 10 }]}>Connect a GPS first.</Text> : null}
+        {!e.source ? <Text style={[T.dim, { marginTop: 10 }]}>Connect first: tap the strip at the top.</Text> : null}
       </Card>
       <Card title="No track yet?">
         <Text style={[T.dim, { marginBottom: 10 }]}>Drive to the start line and tap the first button while crossing it. Or record now and place the lines afterwards on the map.</Text>
@@ -56,7 +54,6 @@ function Running() {
   const traces = useMemo(() => [...ref, ...trail.traces], [ref, trail.traces]);
   return (
     <Page>
-      <ConnBar />
       <Card>
         <Text style={[T.dim, { textAlign: 'center' }]}>{t.name}{l.running && !free ? `, lap ${l.laps.length + 1}` : ''}</Text>
         <Text testID="laptime" style={[num, { fontSize: 66, lineHeight: 78, textAlign: 'center' }]} numberOfLines={1} adjustsFontSizeToFit>{free ? lapTime((Date.now() - e.lapStarted) / 1000, 0) : l.running && s ? lapTime(l.elapsed(s.t), 1) : '-:--.-'}</Text>
@@ -74,6 +71,7 @@ function Running() {
         </> : null}
         <Row>
           <Stat label="Speed" value={s ? S(e.speed, 0) : '--'} unit={SU()} />
+          {Number.isFinite(e.rpm) ? <Stat label="Engine" value={String(Math.round(e.rpm / 10) * 10)} unit="rpm" /> : null}
           {!l.running && Number.isFinite(away) ? <Stat label="To the start line" value={D(away)} unit={DU()} /> : null}
           {th && n ? <Stat label="Ideal lap" value={lapTime(th.time)} /> : null}
           {l.ref ? <Stat label={l.refFixed ? 'Chosen reference' : 'Reference'} value={lapTime(l.ref.time)} /> : null}

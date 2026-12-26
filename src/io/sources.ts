@@ -4,6 +4,7 @@ import type { Sample } from '../core/types';
 import { GpsParser, LineSplitter, newStatus, parseImu, parseStatus, type Status } from '../core/stream';
 import { simDrag, simLaps, toLine } from '../core/sim';
 import type { V3 } from '../core/mount';
+import { SimObd } from '../core/simcar';
 import { BOARD_URL, OLD_BOARD_URL } from './address';
 
 export type SourceKind = 'board' | 'phone' | 'demo-drag' | 'demo-lap';
@@ -17,6 +18,8 @@ export interface Source {
 }
 type OnSample = (s: Sample, us?: number) => void;
 type OnImu = (us: number, a: V3, g: V3) => void;
+/** A line about the car: "O,..." or "# car ...". */
+type OnCar = (line: string) => void;
 
 export class BoardSource implements Source {
   kind = 'board' as const; name = 'Apex GPS board'; state: Source['state'] = 'connecting'; error = ''; status = newStatus();
@@ -29,7 +32,7 @@ export class BoardSource implements Source {
   get corrected() { return this.parser.corrected; }
   private tries = 0;
   private parser = new GpsParser();
-  constructor(private url: string, private onSample: OnSample, private onImu: OnImu, private onOpen: () => void) { this.open(); }
+  constructor(private url: string, private onSample: OnSample, private onImu: OnImu, private onCar: OnCar, private onOpen: () => void) { this.open(); }
 
   private open() {
     this.state = 'connecting';
@@ -59,7 +62,8 @@ export class BoardSource implements Source {
       this.lastMsg = Date.now();
       split.feed(e.data, (l) => {
         this.onLine?.(l);
-        if (l.startsWith('#')) parseStatus(l, this.status);
+        if (l.startsWith('# car') || l.startsWith('O,')) this.onCar(l);
+        else if (l.startsWith('#')) parseStatus(l, this.status);
         else if (l[0] === 'I') { const i = parseImu(l); if (i) this.onImu(i.us, i.a, i.g); }
         else { const s = this.parser.parse(l); if (s) this.onSample(s, this.parser.us); }
       });
@@ -100,7 +104,7 @@ export class DemoSource implements Source {
   state: Source['state'] = 'open'; error = ''; status = { ...newStatus(), fw: 'demo', gpsHz: 18, measuredHz: 18, gnss: 'gps_only' };
   readonly name: string;
   private timer: ReturnType<typeof setInterval>;
-  constructor(readonly kind: 'demo-drag' | 'demo-lap', onSample: OnSample, speed = 1) {
+  constructor(readonly kind: 'demo-drag' | 'demo-lap', onSample: OnSample, onCar: OnCar, speed = 1) {
     this.name = kind === 'demo-lap' ? 'Demo laps' : 'Demo drag strip';
     const parser = new GpsParser();
     let round = 0, next: Sample[] = [], i = 0, tEnd = 100000;
@@ -113,16 +117,21 @@ export class DemoSource implements Source {
       i = 0; tEnd = next[next.length - 1].t + 1 / 18;
     };
     more();
+    let v = 0, a = 0, tv = NaN;
     this.timer = setInterval(() => {
       const now = base + ((Date.now() - clock0) / 1000) * speed;
       for (let n = 0; n < 400; n++) {
         if (i >= next.length) more();
         if (next[i].t > now) break;
         const s = parser.parse(toLine(next[i++], Date.now()));
-        if (s) onSample(s);
+        if (!s) continue;
+        if (s.t - tv > 0.15 || !(s.t >= tv)) { a = Number.isFinite(tv) ? (s.v - v) / (s.t - tv) : 0; v = s.v; tv = s.t; }
+        onSample(s);
       }
+      if (Number.isFinite(tv)) for (const l of this.obd.tick(now, v, a, (t) => Math.round(t * 1e6))) onCar(l);
     }, 50);
   }
-  send() {}
+  private obd = new SimObd();
+  send(cmd: string) { if (cmd[0] === 'X') this.obd.command(cmd.slice(1).trim()); }
   stop() { clearInterval(this.timer); this.state = 'closed'; }
 }

@@ -1,6 +1,8 @@
 // Recordings to and from files.
 import type { DragRec, Rec, Sample } from './types.ts';
 import { cumDist, gForces, sampleAt } from './trace.ts';
+import { chAt } from './cardata.ts';
+import { shown } from './obd.ts';
 import { fmt, lapTime, speedUnit, speedVal, type Units } from './units.ts';
 
 const p2 = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -26,17 +28,20 @@ export function unpack(text: string): Rec {
     samples.push(s);
   }
   const { apex: _, ...rest } = o;
+  if (rest.ch) for (const [k, c] of Object.entries<any>(rest.ch)) { if (Array.isArray(c?.t) && Array.isArray(c.v) && c.t.length === c.v.length) c.v = c.v.map((x: number | null) => x ?? NaN); else delete rest.ch[k]; }
   return { ...rest, samples } as Rec;
 }
 
 export function toCsv(r: Rec): string {
   const d = cumDist(r.samples), g = gForces(r.samples), t0 = r.samples[0]?.t ?? 0;
   const lapOf = (t: number) => (r.kind === 'lap' ? r.laps.find((l) => t >= l.t0 && t < l.t1)?.n ?? '' : '');
+  const extra = Object.values(r.ch ?? {}).map((c) => ({ c, u: shown(c.unit, c.digits, 'metric') }));
   const rows = r.samples.map((s, i) => [
     (s.t - t0).toFixed(3), new Date((s.t + r.wallOff) * 1000).toISOString(), lapOf(s.t), s.lat.toFixed(7), s.lon.toFixed(7), s.alt.toFixed(2),
     (s.v * 3.6).toFixed(2), (s.v / 0.44704).toFixed(2), d[i].toFixed(2), g.lon[i].toFixed(3), g.lat[i].toFixed(3), s.hdg.toFixed(1), s.sats, s.hacc.toFixed(2),
+    ...extra.map(({ c, u }) => { const x = chAt(c, s.t); return Number.isFinite(x) ? (x * u.k + u.o).toFixed(Math.max(u.digits, 0) + 1) : ''; }),
   ].join(','));
-  return 'time_s,utc,lap,lat,lon,altitude_m,speed_kmh,speed_mph,distance_m,accel_g,lateral_g,heading_deg,satellites,hacc_m\n' + rows.join('\n') + '\n';
+  return 'time_s,utc,lap,lat,lon,altitude_m,speed_kmh,speed_mph,distance_m,accel_g,lateral_g,heading_deg,satellites,hacc_m' + extra.map(({ c, u }) => `,"${c.label}${u.unit ? ` (${u.unit})` : ''}"`).join('') + '\n' + rows.join('\n') + '\n';
 }
 
 /** Racelogic VBO (Circuit Tools and others): positions in minutes, west positive. */
@@ -69,12 +74,12 @@ export function toGpx(r: Rec): string {
 }
 
 export function title(r: Rec): string {
-  if (r.kind === 'lap') return `${r.track.name} - ${r.carName}`;
+  if (r.kind === 'lap') return `${r.auto ? 'Drive' : r.track.name} - ${r.carName}`;
   const last = ['quarter', '0-60', '0-100k', '60-130', '100-200k', '60-0', '100-0k'].map((id) => r.results.find((x) => x.testId === id)).find(Boolean) ?? r.results[r.results.length - 1];
   return `${last ? last.label : r.brake ? 'Braking' : 'Run'} - ${r.carName}`;
 }
 
-export interface Overlay { speed: string; unit: string; gLon: number; gLat: number; clock: string; line: string }
+export interface Overlay { /** Engine speed, gear and throttle, when the car sends them. */ car?: string; speed: string; unit: string; gLon: number; gLat: number; clock: string; line: string }
 /** What the video overlay shows at GPS time t of a recording. */
 export function overlayAt(r: Rec, t: number, u: Units, g = gForces(r.samples)): Overlay {
   const n = r.samples.length, inside = n > 1 && t >= r.samples[0].t && t <= r.samples[n - 1].t;
@@ -92,7 +97,11 @@ export function overlayAt(r: Rec, t: number, u: Units, g = gForces(r.samples)): 
     line = [lap ? `Lap ${lap.n}` : '', last ? `Last ${lapTime(last.time)}` : ''].filter(Boolean).join('   ');
   }
   const s = inside ? sampleAt(r.samples, t) : null;
-  return { speed: s ? fmt(speedVal(s.v, u), 0) : '--', unit: speedUnit(u), gLon: s ? g.lon[i] : 0, gLat: s ? g.lat[i] : 0, clock, line };
+  return { speed: s ? fmt(speedVal(s.v, u), 0) : '--', unit: speedUnit(u), gLon: s ? g.lon[i] : 0, gLat: s ? g.lat[i] : 0, clock, line, car: s ? carLine((id) => (r.ch?.[id] ? chAt(r.ch[id], t) : NaN)) : '' };
+}
+export function carLine(get: (id: string) => number, gear = NaN): string {
+  const a = (...ids: string[]) => ids.map(get).find(Number.isFinite) ?? NaN, rpm = a('rpm', 'p987.rpm'), thr = a('pedal', 'throttle'), brk = get('p987.brake');
+  return [Number.isFinite(rpm) ? `${Math.round(rpm / 10) * 10} rpm` : '', gear > 0 ? `gear ${gear}` : '', Number.isFinite(thr) ? `throttle ${thr.toFixed(0)}%` : '', brk > 1 ? `brake ${brk.toFixed(0)} bar` : ''].filter(Boolean).join('   ');
 }
 const finished = (r: DragRec, t: number) => r.results.filter((x) => x.tEnd <= t).sort((a, b) => a.tEnd - b.tEnd);
 
@@ -115,7 +124,7 @@ export function toAss(r: Rec, u: Units, videoStartT: number, duration: number, f
     const say = (style: string, text: string) => L.push(`Dialogue: 0,${ts(k / fps)},${ts((k + 1) / fps)},${style},,0,0,0,,${text}`);
     say('Speed', `${o.speed}{\\fs56} ${o.unit}`);
     say('Clock', o.clock);
-    say('Info', `${o.line}\\N${o.gLon.toFixed(2)} g accel   ${Math.abs(o.gLat).toFixed(2)} g side`);
+    say('Info', `${o.line}\\N${o.gLon.toFixed(2)} g accel   ${Math.abs(o.gLat).toFixed(2)} g side${o.car ? `\\N${o.car}` : ''}`);
   }
   return L.join('\n') + '\n';
 }

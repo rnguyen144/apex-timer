@@ -6,7 +6,7 @@ export const C = {
   accent: '#ff7a1a', good: '#36d17c', bad: '#ff5a5a', warn: '#ffc53d', blue: '#4ea8ff',
 };
 /** Colours for things being compared, in order. */
-export const SERIES = ['#ff7a1a', '#4ea8ff', '#36d17c', '#e07bff'];
+export const SERIES = ['#e8691a', '#3987e5', '#199e70', '#c566d9'];
 
 /** False for screens covered by another one. */
 export const VisibleCtx = createContext(true);

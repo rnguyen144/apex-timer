@@ -6,22 +6,11 @@ import { isBrake, prepareAccel } from '../core/drag';
 import { FT, speedFrom } from '../core/units';
 import type { Test } from '../core/types';
 import { Btn, C, Card, Field, Item, num, Page, Row, say, Seg, Stat, T, Toggle, useNav, useTick } from '../ui/kit';
-import { bestOf, Chip, D, DU, gpsLine, S, SU, testGroup, testLabel, useDb } from '../ui/parts';
+import { bestOf, Chip, D, DU, S, SU, testGroup, testLabel, useDb } from '../ui/parts';
 import { DeviceScreen } from './Device';
 import { DragDetail } from './DragDetail';
-import { WeatherScreen } from './More';
+import { CarScreen, WeatherScreen } from './More';
 import { CameraScreen } from './Video';
-
-export function ConnBar() {
-  const nav = useNav(), g = gpsLine();
-  return (
-    <Pressable accessibilityRole="button" accessibilityLabel="GPS status" onPress={() => nav.push('GPS device', <DeviceScreen />)} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-      <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: g.color }} />
-      <Text style={[T.dim, { flex: 1, color: C.text }]}>{g.text}</Text>
-      <Text style={{ color: C.accent, fontWeight: '600' }}>{engine.source ? 'Details' : 'Connect'}</Text>
-    </Pressable>
-  );
-}
 
 const STATE = { nofix: ['Waiting for GPS', C.warn], moving: ['Stop for a standing start, or roll into it', C.dim], ready: ['Ready. Go when you like', C.good], accel: ['Timing', C.accent], brake: ['Slowing down', C.blue] } as const;
 
@@ -29,7 +18,7 @@ export function DragScreen() {
   useTick(12); useDb();
   const nav = useNav(), e = engine, s = e.last, live = e.fresh && !!s, st = db.settings;
   const g = live ? e.g?.lon ?? 0 : 0;
-  const [text, color] = !e.source ? ['Connect a GPS to start', C.dim] : e.lap ? ['The lap timer is running', C.blue] : !e.armed ? ['Timing is off', C.dim] : live ? STATE[e.det.state] : STATE.nofix;
+  const [text, color] = !e.source ? ['Connect to start', C.dim] : e.lap ? ['The lap timer is running', C.blue] : !e.armed ? ['Timing is off', C.dim] : live ? STATE[e.det.state] : STATE.nofix;
   let clock = '0.00';
   if (e.det.state === 'accel' && s) { const p = prepareAccel(e.det.cur); clock = (s.t - (p.t0 ?? p.s[0]?.t ?? s.t)).toFixed(2); }
   const timing = e.det.state === 'accel', last = e.lastRun;
@@ -37,7 +26,6 @@ export function DragScreen() {
   const val = (t: Test) => (timing || e.live.length ? e.live : last?.results ?? []).find((r) => r.testId === t.id) ?? (timing ? undefined : last?.results.find((r) => r.testId === t.id));
   return (
     <Page>
-      <ConnBar />
       <Card>
         <View style={{ alignItems: 'center' }}>
           <Text style={{ color, fontSize: 17, fontWeight: '700' }}>{text}</Text>
@@ -47,12 +35,12 @@ export function DragScreen() {
         <Row style={{ marginTop: 8 }}>
           <Stat label="Timer" value={clock} unit="s" color={timing ? C.accent : C.text} />
           <Stat label="Acceleration" value={live ? g.toFixed(2) : '--'} unit="g" />
-          <Stat label="Satellites" value={live && s!.sats ? String(s!.sats) : '--'} />
+          {Number.isFinite(e.rpm) ? <Stat label="Engine" value={String(Math.round(e.rpm / 10) * 10)} unit="rpm" /> : <Stat label="Speed error" value={live ? '±' + S(s!.sacc, 2) : '--'} unit={SU()} />}
         </Row>
         {live && !e.good ? <Text style={[T.dim, { color: C.warn }]}>{e.source?.kind === 'phone' ? 'Phone GPS updates about once a second. Times from it are marked as not valid.' : 'GPS is not accurate enough yet. Wait with a clear view of the sky.'}</Text> : null}
         {e.error ? <Text style={{ color: C.bad }}>{e.error}</Text> : null}
         <Row style={{ marginTop: 10 }}>
-          {e.source ? <Btn title={e.armed ? 'Stop timing' : 'Start timing'} kind={e.armed ? 'plain' : 'main'} onPress={() => e.arm(!e.armed)} /> : <Btn title="Connect" kind="main" onPress={() => nav.push('GPS device', <DeviceScreen />)} />}
+          {e.source ? <Btn title={e.armed ? 'Stop timing' : 'Start timing'} kind={e.armed ? 'plain' : 'main'} onPress={() => e.arm(!e.armed)} /> : <Btn title="Connect" kind="main" onPress={() => nav.push('Connection', <DeviceScreen />)} />}
           <Btn title="Record video" onPress={() => nav.push('Camera', <CameraScreen />)} />
         </Row>
       </Card>
@@ -74,7 +62,7 @@ export function DragScreen() {
       <Card title="Set-up">
         <Toggle label="1 ft rollout" sub="Starts the clock after the first foot, as a drag strip does" value={st.rollout} onChange={(rollout) => db.set({ rollout })} />
         <Item title="Weather" sub={st.weather ? `Density altitude ${D(st.weather.daM)} ${DU()}` : 'Not set'} onPress={() => nav.push('Weather', <WeatherScreen />)} right="›" />
-        <Item title="Car" sub={db.car.name} onPress={() => nav.tab(4)} right="›" />
+        <Item title="Car" sub={`${db.car.name}, ${db.settings.units === 'imperial' ? `${Math.round(db.car.weightKg / 0.45359237)} lb` : `${db.car.weightKg} kg`}`} onPress={() => nav.push('Car', <CarScreen car={db.car} />)} right="›" />
       </Card>
     </Page>
   );
