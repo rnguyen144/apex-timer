@@ -3,7 +3,6 @@ import { Pressable, Text, View } from 'react-native';
 import { engine } from '../engine';
 import { db, newId } from '../io/db';
 import { isBrake, prepareAccel } from '../core/drag';
-import { gForces } from '../core/trace';
 import { FT, speedFrom } from '../core/units';
 import type { Test } from '../core/types';
 import { Btn, C, Card, Field, Item, num, Page, Row, say, Seg, Stat, T, Toggle, useNav, useTick } from '../ui/kit';
@@ -29,7 +28,7 @@ const STATE = { nofix: ['Waiting for GPS', C.warn], moving: ['Stop for a standin
 export function DragScreen() {
   useTick(12); useDb();
   const nav = useNav(), e = engine, s = e.last, live = e.fresh && !!s, st = db.settings;
-  const g = live ? gForces(e.recent, 0.25).lon.at(-3) ?? 0 : 0;
+  const g = live ? e.g?.lon ?? 0 : 0;
   const [text, color] = !e.source ? ['Connect a GPS to start', C.dim] : e.lap ? ['The lap timer is running', C.blue] : !e.armed ? ['Timing is off', C.dim] : live ? STATE[e.det.state] : STATE.nofix;
   let clock = '0.00';
   if (e.det.state === 'accel' && s) { const p = prepareAccel(e.det.cur); clock = (s.t - (p.t0 ?? p.s[0]?.t ?? s.t)).toFixed(2); }
@@ -42,7 +41,7 @@ export function DragScreen() {
       <Card>
         <View style={{ alignItems: 'center' }}>
           <Text style={{ color, fontSize: 17, fontWeight: '700' }}>{text}</Text>
-          <Text style={[num, { fontSize: 92, lineHeight: 104 }]} testID="speed">{live ? S(s!.v, 0) : '--'}</Text>
+          <Text style={[num, { fontSize: 92, lineHeight: 104 }]} testID="speed">{live ? S(e.speed, 0) : '--'}</Text>
           <Text style={T.dim}>{SU()}</Text>
         </View>
         <Row style={{ marginTop: 8 }}>

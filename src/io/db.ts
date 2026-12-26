@@ -2,21 +2,30 @@
 // read when a recording is opened.
 import { BOARD_URL, OLD_BOARD_URL } from './address';
 import { analyze, STANDARD_TESTS } from '../core/drag';
+import { LATENCY } from '../core/nav';
 import { bestLap } from '../core/laps';
 import { pack, title, unpack } from '../core/export';
 import type { Car, Clip, Rec, Test, Track, Weather } from '../core/types';
 import type { Units } from '../core/units';
 import type { Layer } from './layers';
+import type { MountState } from '../core/mount';
 import { listFiles, readText, removeFile, writeText } from './files';
 
 
 export interface Settings {
   units: Units; rollout: boolean; voice: boolean; url: string; driver: string; carId: string;
   tests: string[]; custom: Test[]; trackId: string; layer: Layer; weather: Weather | null; correct: boolean;
+  /** Use the board's motion sensor. */
+  imu: boolean;
+  /** How the board sits in the car, and the GPS delay, as learned. */
+  mount: MountState | null; latency: number;
+  /** Where the board last had a good fix. */
+  place: { lat: number; lon: number; at: number } | null;
 }
 const DEFAULTS: Settings = {
   units: 'imperial', rollout: true, voice: true, url: BOARD_URL, driver: '', carId: 'car1',
   tests: ['60ft', 'eighth', 'quarter', '0-60', '0-100', '60-130', '0-100k', '100-200k', '60-0', '100-0k'], custom: [], trackId: '', layer: 'satellite', weather: null, correct: false,
+  imu: true, mount: null, latency: LATENCY, place: null,
 };
 
 export interface Best { on: number; off: number; end: number; dist: number; ok: boolean; label: string }

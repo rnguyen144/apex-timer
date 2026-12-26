@@ -4,6 +4,7 @@ import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 import { useKeepAwake } from 'expo-keep-awake';
 import { C, NavCtx, T, VisibleCtx, type Nav } from './src/ui/kit';
+import { orbits } from './src/io/orbits';
 import { DragScreen } from './src/screens/Drag';
 import { LapsScreen } from './src/screens/Laps';
 import { MapScreen } from './src/screens/Map';
@@ -29,6 +30,7 @@ export default function App() {
   useKeepAwake();
   const [tab, setTab] = useState(0), [stack, setStack] = useState<{ key: number; title: string; node: React.ReactNode }[]>([]);
   const next = useRef(1);
+  useEffect(() => { void orbits.refresh(); }, []);              // while there is still internet
   const nav = useMemo<Nav>(() => ({
     push: (title, node) => { const key = next.current++; setStack((s) => [...s, { key, title, node }]); },
     pop: () => setStack((s) => s.slice(0, -1)),

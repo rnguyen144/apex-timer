@@ -59,6 +59,7 @@ function Detail({ r }: { r: DragRec }) {
   const at = cur !== null ? sampleAt(a.s, a.t0 + cur) : null;
   const top = Math.max(...a.v), peakG = r.brake ? Math.min(...g.lon) : Math.max(...g.lon);
   const why = [...new Set(res.flatMap((x) => x.why))];
+  const gpsOnly = r.gpsOnly && !w ? 'GPS alone would have said ' + st.tests.filter((t) => r.gpsOnly![t] && res.some((x) => x.testId === t)).slice(0, 4).map((t) => { const x = res.find((q) => q.testId === t)!; return `${x.label} ${(r.gpsOnly![t] + (x.rollout === r.results.find((q) => q.testId === t)?.rollout ? 0 : NaN)).toFixed(3)}`; }).filter((t) => !t.endsWith('NaN')).join(', ') : '';
   const others = db.index.filter((s) => s.kind === 'drag' && s.id !== r.id && s.brake === r.brake);
   const mainTest = [...st.tests].reverse().find((t) => res.some((x) => x.testId === t && x.valid)), pb = mainTest ? bestOf(mainTest, (s) => s.id !== r.id) : null;
   return (
@@ -79,6 +80,7 @@ function Detail({ r }: { r: DragRec }) {
         <Text style={[T.dim, { marginTop: 8 }]}>
           {[r.brake ? '' : r.standing ? (st.rollout ? '1 ft rollout taken off' : 'No rollout') : 'Rolling start', w ? 'corrected to sea level' : r.weather ? `density altitude ${D(r.weather.daM)} ${DU()}` : '', r.source].filter(Boolean).join(', ')}
         </Text>
+        {r.gpsOnly ? <Text style={[T.dim, { marginTop: 4 }]}>GPS and motion sensor. {gpsOnly}</Text> : null}
         {why.length ? <Text style={{ color: C.warn, marginTop: 4 }}>Times in yellow are not valid: {why.join(', ')}</Text> : null}
       </View>
       <Row style={{ marginBottom: 12 }}>

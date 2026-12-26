@@ -2,7 +2,7 @@
 
 A GPS performance timer and lap timer for iPhone and Android, with the features of the Dragy and
 Dragy Lap apps. It uses the XIAO ESP32-C6 GPS board ([XIAO-C6-Apex](https://github.com/rnguyen144/XIAO-C6-Apex)
-firmware) at 18 readings a second. Not connected with Dragy in any way.
+firmware): GPS at 18 readings a second together with its motion sensor at 94. Not connected with Dragy in any way.
 
 Expo SDK 58, React Native, TypeScript. Runs in the free **Expo Go** app.
 
@@ -20,10 +20,14 @@ After a change, run `publish.cmd`. On another PC, log in once first: `npx eas-cl
 
 ## At the track
 
-1. At home, with internet: open the map there and tap **Save** (map tiles), add the track, get the weather.
-2. Power the board and join the Wi-Fi **Apex** (password `apextimer1`). It has no internet: stay connected.
+1. Fix the board firmly in the car; which way it points doesn't matter.
+2. At home, with internet: open the map there and tap **Save** (map tiles), add the track, get the weather.
+3. Shortly before you drive, open the app once with internet: it fetches the satellites' positions, which are good for about 2 hours.
+4. Power the board and join the Wi-Fi **Apex** (password `apextimer1`). It has no internet: stay connected.
    On Android, turn mobile data off if it won't connect.
-3. **Connect > Apex GPS board**. Wait for the green dot.
+5. **Connect > Apex GPS board**. Wait for the green dot.
+6. The first time, or after moving the board: stand still a few seconds, then drive a minute or two with stops, starts and turns.
+   **Details > Motion sensor** shows when it has learned its place. Until then the GPS alone times the runs.
 
 The XIAO-C6-GPS-IMU firmware in Wi-Fi host mode works too (network Mapache, same address), without slope from
 vertical speed.
@@ -65,6 +69,35 @@ Speed is the receiver's Doppler speed, straight between readings; distance is it
 found between readings by extending the first moving ones back to zero. On **simulated** 18 Hz data with noise, 0-60
 is off by 5 to 8 ms rms with rollout and 13 to 64 ms without (it depends on how the car launches), 60-130 by
 about 8 ms, and lap times by at most 14 ms. `node tools/launch-study.ts` repeats the launch comparison.
+
+### With the motion sensor
+
+The sensor carries the speed from one GPS reading to the next and every GPS reading corrects it (`src/core/nav.ts`); how the
+board is mounted is learned by comparing the two (`src/core/mount.ts`, after the viewer in XIAO-C6-GPS-IMU). A finished run is
+worked out once more with the readings on both sides of every moment, and with the GPS delay that makes both agree. If they
+don't agree, the GPS alone is used. The timeslip shows what the GPS alone would have said.
+
+On **simulated** runs with noise, slope, squat, a crooked mounting and an unknown GPS delay (rms error, no rollout, 18 Hz):
+
+| | GPS alone | With sensor |
+|---|---|---|
+| 0-60 mph | 50 ms | 15 ms |
+| 60-130 mph | 10 ms | 3 ms |
+| 1/4 mile | 69 ms | 21 ms |
+| 60-0 mph | 5 ms | 3 ms |
+
+These launches are harder than those above. 0-60 comes out about 10 ms short on average: a launch is noticed once it can be told from engine shake.
+
+**Real:** lying still by a window, the GPS wandered 36 m in a minute and claimed up to 3.1 m/s; with the sensor the app shows
+0 m and 0 m/s (`test/still-real.txt`). A real drive hasn't been tried yet.
+
+A GPS gap of up to 10 s is filled from the sensor, on the map and in a lap. A lap whose line was crossed in such a gap isn't valid.
+
+### Quick start data
+
+Orbits come from the German mapping agency BKG, free and without an account, and go to the receiver as u-blox MGA messages
+(`src/core/orbits.ts`). With the receiver's memory wiped, by a window with no signal above 20 dB-Hz, it had a 3D fix after 32 s.
+From a PC: `node --no-warnings tools/orbits.mjs COM3`.
 
 ## Tests
 

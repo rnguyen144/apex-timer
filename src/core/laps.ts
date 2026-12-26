@@ -75,8 +75,8 @@ export class LapTimer {
   get predicted() { return this.ref && Number.isFinite(this.delta) ? this.ref.time + this.delta : NaN; }
 
   feed(x: Sample) {
-    if (x.fix < 2) { this.lost = true; return; }
-    const p = this.samples[this.samples.length - 1];
+    if (x.fix < 1) { this.lost = true; return; }
+    const p = this.samples[this.samples.length - 1], guess = x.fix < 2 || (p && p.fix < 2);      // filled in by the motion sensor
     this.samples.push(x);
     if (!p) return;
     if (x.t - p.t > MAX_GAP) this.lost = true;
@@ -85,16 +85,16 @@ export class LapTimer {
     // sectors before the finish: one sample step can cross both
     if (this.running && this.next < this.track.sectors.length) {
       const ts = crossTime(p, x, this.track.sectors[this.next]);
-      if (ts !== null && ts > this.secStart) this.endSector(ts);
+      if (ts !== null && ts > this.secStart) { if (guess) this.lost = true; this.endSector(ts); }
     }
     const fin = this.track.closed || !this.track.finish ? this.track.start : this.track.finish;
     if (this.running) {
       const te = crossTime(p, x, fin);
-      if (te !== null && te - this.t0 >= MIN_LAP) this.endLap(te);
+      if (te !== null && te - this.t0 >= MIN_LAP) { if (guess) this.lost = true; this.endLap(te); if (guess) this.lost = true; }
     }
     if (!this.running || !this.track.closed) {
       const ts = crossTime(p, x, this.track.start);
-      if (ts !== null && !(this.track.closed && this.running)) this.begin(ts);
+      if (ts !== null && !(this.track.closed && this.running)) { this.begin(ts); if (guess) this.lost = true; }
     }
     if (this.running && this.ref) {
       const at = this.ref.locate(x.lat, x.lon, x.hdg, this.refI);

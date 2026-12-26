@@ -3,8 +3,9 @@ import { Linking, Text } from 'react-native';
 import { engine } from '../engine';
 import { db } from '../io/db';
 import { tileStats } from '../io/tiles';
+import { orbits } from '../io/orbits';
 import { BOARD_URL } from '../io/address';
-import { attempt, Btn, C, Card, Field, Page, Row, Stat, T, useTick } from '../ui/kit';
+import { attempt, Btn, C, Card, Field, Page, Row, say, Stat, T, Toggle, useTick } from '../ui/kit';
 import { D, DU, gpsLine, S, SU } from '../ui/parts';
 import type { SourceKind } from '../io/sources';
 
@@ -53,6 +54,8 @@ export function DeviceScreen() {
           {st.messages.slice(-5).map((m, i) => <Text key={i} style={[T.dim, { fontSize: 11 }]}>{m}</Text>)}
         </Card>
       ) : null}
+      {s?.kind === 'board' && st ? <MotionCard /> : null}
+      <OrbitCard />
       <Card title="Board address">
         <Field label="WebSocket address" value={url} onChange={setUrl} />
         <Row>
@@ -62,5 +65,46 @@ export function DeviceScreen() {
       </Card>
       {tileStats.pending ? <Text style={T.dim}>{tileStats.pending} map tiles still downloading</Text> : null}
     </Page>
+  );
+}
+
+/** The motion sensor: whether it works, and how far it has learned its place in the car. */
+function MotionCard() {
+  const e = engine, m = e.nav.mount, imu = e.source!.status.imu, on = db.settings.imu;
+  const text = !imu ? 'This firmware doesn\'t send the motion sensor. It needs version 1.2.'
+    : imu === 'none' ? 'The board found no motion sensor. Check its wiring.'
+    : !on ? 'Off: GPS alone is used.'
+    : !e.imuOn ? 'Waiting for readings'
+    : m.ready ? 'In use. It fills in between GPS readings, times launches, and bridges short GPS gaps.'
+    : !m.levelled ? 'Step 1: stand still for a few seconds.'
+    : 'Step 2: drive for a minute or two, speeding up, braking and turning, with good GPS. It learns which way the board points. Until then GPS alone times the runs.';
+  return (
+    <Card title="Motion sensor">
+      <Text style={{ color: on && e.imuOn && m.ready ? C.good : C.text, marginBottom: 8 }}>{text}</Text>
+      {on && e.imuOn ? <Row>
+        <Stat label="Feels" value={e.nav.still ? 'Still' : 'Moving'} />
+        <Stat label="Learned" value={(m.progress * 100).toFixed(0)} unit="%" color={m.ready ? C.good : C.warn} />
+        <Stat label="GPS delay" value={(e.nav.latency * 1000).toFixed(0)} unit="ms" />
+      </Row> : null}
+      {imu && imu !== 'none' ? <Toggle label="Use the motion sensor" sub="Fix the board firmly in the car. If you move it, it learns again by itself." value={on} onChange={(x) => db.set({ imu: x })} /> : null}
+      {on && m.levelled ? <Btn small title="Learn again" style={{ alignSelf: 'flex-start', marginTop: 8 }} onPress={() => e.forgetMount()} /> : null}
+    </Card>
+  );
+}
+
+/** Satellite positions from the internet, for a quicker first fix. */
+function OrbitCard() {
+  const e = engine, n = orbits.list.length, min = Math.round((Date.now() - orbits.at) / 60e3), aid = e.source?.status.aid;
+  return (
+    <Card title="Quick start data">
+      <Text style={T.body}>{orbits.busy ? 'Downloading' : n ? `${n} satellites, downloaded ${min < 1 ? 'just now' : min < 90 ? `${min} min ago` : `${Math.round(min / 60)} h ago`}` : 'None yet'}</Text>
+      {orbits.error && !orbits.busy ? <Text style={{ color: C.warn }}>{orbits.error}</Text> : null}
+      {aid ? <Text style={T.dim}>The board took {aid.ok}{aid.bad ? `, refused ${aid.bad}` : ''}.</Text> : null}
+      <Text style={[T.dim, { marginVertical: 8 }]}>Tells the board where the satellites are, so it can find itself sooner and with weaker signals. Free, good for about 2 hours. Open the app with internet shortly before you drive; the board gets it when you connect.</Text>
+      <Row>
+        <Btn small title="Download now" disabled={orbits.busy} onPress={() => { void orbits.refresh(true); }} />
+        {e.source?.kind === 'board' ? <Btn small title="Send to the board" onPress={() => { void e.aid().then((x) => { if (x) say('Not sent', x); }); }} /> : null}
+      </Row>
+    </Card>
   );
 }

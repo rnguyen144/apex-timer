@@ -1,8 +1,9 @@
 // Where GPS samples come from: the board (WebSocket), the phone's own GPS, or a simulated drive.
 import * as Location from 'expo-location';
 import type { Sample } from '../core/types';
-import { GpsParser, LineSplitter, newStatus, parseStatus, type Status } from '../core/stream';
+import { GpsParser, LineSplitter, newStatus, parseImu, parseStatus, type Status } from '../core/stream';
 import { simDrag, simLaps, toLine } from '../core/sim';
+import type { V3 } from '../core/mount';
 import { BOARD_URL, OLD_BOARD_URL } from './address';
 
 export type SourceKind = 'board' | 'phone' | 'demo-drag' | 'demo-lap';
@@ -14,7 +15,8 @@ export interface Source {
   send(cmd: string): void;
   stop(): void;
 }
-type OnSample = (s: Sample) => void;
+type OnSample = (s: Sample, us?: number) => void;
+type OnImu = (us: number, a: V3, g: V3) => void;
 
 export class BoardSource implements Source {
   kind = 'board' as const; name = 'Apex GPS board'; state: Source['state'] = 'connecting'; error = ''; status = newStatus();
@@ -24,7 +26,7 @@ export class BoardSource implements Source {
   private lastMsg = 0;
   private tries = 0;
   private parser = new GpsParser();
-  constructor(private url: string, private onSample: OnSample) { this.open(); }
+  constructor(private url: string, private onSample: OnSample, private onImu: OnImu, private onOpen: () => void) { this.open(); }
 
   private open() {
     this.state = 'connecting';
@@ -48,13 +50,14 @@ export class BoardSource implements Source {
     const slow = setTimeout(() => end('No answer. Is the phone on the board\'s Wi-Fi?'), 5000);
     // the board sends a status line every second: silence means the link is dead, whatever the socket says
     const quiet = setInterval(() => { if (this.state === 'open' && Date.now() - this.lastMsg > 4000) end('Connection lost'); }, 1000);
-    ws.onopen = () => { if (ended) return; clearTimeout(slow); this.state = 'open'; this.error = ''; this.lastMsg = Date.now(); };
+    ws.onopen = () => { if (ended) return; clearTimeout(slow); this.state = 'open'; this.error = ''; this.status.aid = null; this.lastMsg = Date.now(); this.onOpen(); };
     ws.onmessage = (e) => {
       if (ended || this.stopped || typeof e.data !== 'string') return;
       this.lastMsg = Date.now();
       split.feed(e.data, (l) => {
         if (l.startsWith('#')) parseStatus(l, this.status);
-        else { const s = this.parser.parse(l); if (s) this.onSample(s); }
+        else if (l[0] === 'I') { const i = parseImu(l); if (i) this.onImu(i.us, i.a, i.g); }
+        else { const s = this.parser.parse(l); if (s) this.onSample(s, this.parser.us); }
       });
     };
     ws.onerror = () => end('Could not connect. Is the phone on the board\'s Wi-Fi?');

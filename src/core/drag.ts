@@ -36,6 +36,8 @@ function launchTime(s: readonly Sample[], still: number): { i: number; t0: numbe
   const calm: number[] = [];
   for (let i = still; i >= 0 && s[still].t - s[i].t < 1.5; i--) if (s[i].v < STILL) calm.push(s[i].v);
   calm.sort((a, b) => a - b);
+  // with the motion sensor the trace is fine and exactly zero until the car moves: nothing to guess
+  if (still && s[still].t - s[still - 1].t < 0.03) { let i = still; while (i > 0 && s[i].v > 0.02) i--; return { i, t0: s[i].t }; }
   const thr = Math.max(0.15, Math.min(STILL, 3 * calm[calm.length >> 1]));
   let i = still;
   while (i > 0 && s[i].v >= thr) i--;
@@ -47,14 +49,18 @@ function launchTime(s: readonly Sample[], still: number): { i: number; t0: numbe
 /** When the car stopped: a line through the last moving samples (braking is steady), up to the first still one. */
 function stopTime(s: readonly Sample[], still: number): number {
   const ts: number[] = [], vs: number[] = [];
-  for (let i = still - 1; i >= 0 && ts.length < 5; i--) { ts.push(s[i].t); vs.push(s[i].v); }
+  // with the motion sensor there are 47 readings a second, and the speed really reaches zero
+  const fine = still > 0 && s[still].t - s[still - 1].t < 0.03;
+  for (let i = still - 1; i >= 0 && (fine ? s[i].v < 1.5 : ts.length < 5); i--) { ts.push(s[i].t); vs.push(s[i].v); }
   const n = ts.length;
   if (n < 2) return s[still].t;
   const mt = ts.reduce((a, b) => a + b) / n, mv = vs.reduce((a, b) => a + b) / n;
   let tt = 0, tv = 0;
   for (let i = 0; i < n; i++) { tt += (ts[i] - mt) ** 2; tv += (ts[i] - mt) * (vs[i] - mv); }
   if (tv >= 0) return s[still].t;
-  return Math.max(ts[0], Math.min(s[still].t + (s[still].t - ts[0]), mt - mv / (tv / tt)));
+  let z = still;
+  if (fine) while (z < s.length - 1 && s[z].v > 0.02) z++;
+  return Math.max(ts[0], Math.min(fine ? s[z].t : s[still].t + (s[still].t - ts[0]), mt - mv / (tv / tt)));
 }
 
 interface Prep { s: Sample[]; d: number[]; t0: number | null; rolloutT: number }

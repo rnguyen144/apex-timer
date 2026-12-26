@@ -73,7 +73,7 @@ function Running() {
           </Row>
         </> : null}
         <Row>
-          <Stat label="Speed" value={s ? S(s.v, 0) : '--'} unit={SU()} />
+          <Stat label="Speed" value={s ? S(e.speed, 0) : '--'} unit={SU()} />
           {!l.running && Number.isFinite(away) ? <Stat label="To the start line" value={D(away)} unit={DU()} /> : null}
           {th && n ? <Stat label="Ideal lap" value={lapTime(th.time)} /> : null}
           {l.ref ? <Stat label={l.refFixed ? 'Chosen reference' : 'Reference'} value={lapTime(l.ref.time)} /> : null}

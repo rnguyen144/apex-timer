@@ -10,7 +10,7 @@ export interface Sample {
   hacc: number;    // m
   sacc: number;    // m/s
   sats: number;
-  fix: number;     // 0 none, 2 = 2D, 3 = 3D
+  fix: number;     // 0 none, 1 = worked out from the motion sensor in a GPS gap, 2 = 2D, 3 = 3D
 }
 
 /** One thing to measure. Speeds in m/s, distances in m. from > to means braking. */
@@ -57,7 +57,9 @@ interface RecBase {
   weather: Weather | null;
   video?: Clip | null;
 }
-export interface DragRec extends RecBase { kind: 'drag'; brake: boolean; standing: boolean; tests: Test[]; results: Result[]; samples: Sample[] }
+export interface DragRec extends RecBase { kind: 'drag'; brake: boolean; standing: boolean; tests: Test[]; results: Result[]; samples: Sample[];
+  /** Times from the GPS alone, when `samples` were worked out with the motion sensor. */
+  gpsOnly?: Record<string, number> }
 export interface LapRec extends RecBase { kind: 'lap'; track: Track; laps: Lap[]; samples: Sample[] }
 export type Rec = DragRec | LapRec;
 

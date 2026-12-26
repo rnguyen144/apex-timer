@@ -3,7 +3,10 @@
 import * as Speech from 'expo-speech';
 import { analyze, isBrake, RunDetector, type Pull } from './core/drag';
 import { distM, gateCentre, makeGate } from './core/geo';
+import { Mount, type Imu, type V3 } from './core/mount';
+import { Clock, Nav, refine, type Refined } from './core/nav';
 import { StillFilter } from './core/still';
+import { gForces } from './core/trace';
 import { Trail } from './core/trail';
 import { LapTimer, lapSamples, nearestTrack, RefLap, type LapEvent } from './core/laps';
 import { simLaps } from './core/sim';
@@ -11,9 +14,11 @@ import { lapTime, signed } from './core/units';
 import type { DragRec, LapRec, Rec, Result, Sample, Track } from './core/types';
 import { db, newId } from './io/db';
 import { fetchWeather } from './io/online';
+import { orbits } from './io/orbits';
 import { BoardSource, DemoSource, PhoneSource, type Source, type SourceKind } from './io/sources';
 
 export const FREE: Track = { id: '', name: 'Free drive', closed: true, start: makeGate(0, 0, 0, 1), finish: null, sectors: [] };
+const IMU_KEEP = 200;       // s of motion readings kept, for the longest run
 const BEST_ERROR = 1.5;    // m: what the receiver's data sheet promises under open sky
 
 class Engine {
@@ -34,6 +39,13 @@ class Engine {
   error = '';
   readonly det = new RunDetector((p) => this.onPull(p));
   private times: number[] = [];
+  // motion sensor
+  readonly nav = new Nav(new Mount(db.settings.mount));
+  private clock = new Clock();
+  private imu: Imu[] = [];
+  private imuAt = 0;                // phone clock, ms
+  private mountSaved = 0;
+  private aiding = false;
   private fixT = NaN;               // newest sample with a position
   private lapId = '';
   private lapSaved = 0;
@@ -42,20 +54,89 @@ class Engine {
     this.disconnect();
     this.det.reset();
     this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.last = null; this.wallOff = NaN; this.live = [];
-    const on = (s: Sample) => this.onSample(s);
-    this.source = kind === 'board' ? new BoardSource(db.settings.url, on) : kind === 'phone' ? new PhoneSource(on) : new DemoSource(kind, on);
+    this.dropImu();
+    this.nav.latency = db.settings.latency;
+    void orbits.refresh();
+    const on = (s: Sample, us?: number) => this.onSample(s, us);
+    this.source = kind === 'board' ? new BoardSource(db.settings.url, on, (us, a, g) => this.onImu(us, a, g), () => { void this.aid(); }) : kind === 'phone' ? new PhoneSource(on) : new DemoSource(kind, on);
     if (kind === 'demo-lap' && !db.tracks.some((t) => t.id === 'demo')) db.saveTrack(simLaps({ pace: [1] }).track);
     if (kind === 'demo-lap') db.set({ trackId: 'demo' });
   }
   disconnect() { if (this.lap) this.stopLaps(); this.det.finish(); this.source?.stop(); this.source = null; this.det.reset(); }
   get fresh() { return !!this.last && Date.now() - this.lastAt < 1500; }
+  /** Readings from the motion sensor are coming in. */
+  get imuOn() { return db.settings.imu && Date.now() - this.imuAt < 1000 && this.clock.ok; }
+  /** GPS and sensor together drive the speed on screen. */
+  get fused() { return this.imuOn && this.nav.ready && this.nav.age < 1; }
+  /** Speed to show. */
+  get speed() { return this.imuOn && this.nav.still ? 0 : this.fused ? this.nav.speed : this.last?.v ?? NaN; }
+  /** Forward and leftward g to show, from the sensor when it can, else from the GPS readings. */
+  get g(): { lon: number; lat: number } | null {
+    if (this.fused) return { lon: this.nav.gLon, lat: this.nav.gLat };
+    if (this.recent.length < 4) return null;
+    const g = gForces(this.recent, 0.25), i = this.recent.length - 3;
+    return { lon: g.lon[i], lat: g.lat[i] };
+  }
+  private dropImu() { this.imu = []; this.clock = new Clock(); this.nav.reset(); }
+  private onImu(us: number, a: V3, g: V3) {
+    if (!db.settings.imu || !this.clock.ok) return;
+    this.imuAt = Date.now();
+    const x = { t: this.clock.at(us, this.nav.latency), a, g };
+    this.nav.feedImu(x);
+    if (this.imu.length && x.t <= this.imu[this.imu.length - 1].t) return;
+    this.imu.push(x);
+    if (x.t - this.imu[0].t > IMU_KEEP + 20) { const from = x.t - IMU_KEEP; this.imu = this.imu.filter((q) => q.t > from); }
+  }
+  private saveMount() {
+    if (this.nav.mount.levelled && Date.now() - this.mountSaved > 30000) { this.mountSaved = Date.now(); db.set({ mount: this.nav.mount.state }); }
+  }
+  forgetMount() { this.nav.mount.forget(); db.set({ mount: null }); }
+  /** Give a searching board the satellite data the phone has. One message at a time: the board confirms each. */
+  async aid(): Promise<string> {
+    const s = this.source;
+    if (this.aiding || s?.kind !== 'board') return '';
+    this.aiding = true;
+    try {
+      const gone = () => this.source !== s || s.state !== 'open', until = async (f: () => boolean, ms: number) => { const t = Date.now(); while (!f() && !gone() && Date.now() - t < ms) await new Promise((r) => setTimeout(r, 15)); return f(); };
+      await until(() => !!s.status.fw && this.fresh, 6000);
+      const [, a, b] = /^apex-(\d+)\.(\d+)/.exec(s.status.fw) ?? [];
+      if (gone() || !a || Number(a) < 1 || (Number(a) === 1 && Number(b) < 2)) return 'This needs firmware 1.2 on the board';
+      if (this.last && this.last.fix >= 3) return 'The board already has a fix';
+      if (!orbits.list.length) await orbits.refresh();
+      const m = await orbits.messages(db.settings.place);
+      if (!m.length) return orbits.error || 'No satellite data yet';
+      const count = () => (s.status.aid ? s.status.aid.ok + s.status.aid.bad : 0);
+      for (let i = -1; i < m.length && !gone(); i++) {
+        if ((this.last?.fix ?? 0) >= 3 || this.det.state === 'accel') break;       // no longer needed, or busy timing
+        const n = count();
+        s.send(`U${i < 0 ? orbits.time() : m[i]}\n`);
+        await until(() => count() !== n, 1500);
+      }
+      return '';
+    } finally { this.aiding = false; }
+  }
+  /** One finished run (or the part driven so far) with the motion sensor worked in; null = GPS alone. */
+  private refined(s: Sample[]): Refined | null {
+    if (!db.settings.imu || !this.nav.mount.ready || !this.imu.length || s.length < 8) return null;
+    try { return refine(s, this.imu, this.nav.mount.R, this.nav.latency); } catch (e: any) { this.error = String(e?.message ?? e); return null; }
+  }
   get good() { return this.fresh && this.last!.fix >= 3 && this.last!.sacc <= 0.5; }
 
   /** Position error to show, m. The receiver's own figure ignores reflections, so never better than the data sheet or than what was seen while parked. */
   get posError() { return this.last ? Math.max(BEST_ERROR, this.last.hacc, this.pos.wander || 0) : NaN; }
 
-  private onSample(s: Sample) {
+  private onSample(s: Sample, us?: number) {
     const now = Date.now();
+    if (us !== undefined && db.settings.imu) {
+      if (this.clock.feed(us, s.t)) this.dropImu(), this.clock.feed(us, s.t);
+      this.nav.feedGps(s);
+      if (this.imuOn) {
+        this.saveMount();
+        if (this.nav.still) s = { ...s, v: 0, vd: Number.isNaN(s.vd) ? NaN : 0 };         // the sensor knows better than a wandering GPS
+        else if (s.fix < 3) s = this.nav.bridge(s) ?? s;
+      }
+    }
+    if (s.fix >= 3 && s.hacc < 50 && now - (db.settings.place?.at ?? 0) > 600e3) db.set({ place: { lat: s.lat, lon: s.lon, at: now } });
     if (this.last && s.t < this.last.t) { this.det.reset(); this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.wallOff = NaN; if (this.lap) this.stopLaps(); }
     this.last = s; this.lastAt = now;
     const off = now / 1000 - s.t;
@@ -63,8 +144,8 @@ class Engine {
     this.times.push(s.t);
     while (s.t - this.times[0] > 2) this.times.shift();
     this.hz = this.times.length > 2 ? (this.times.length - 1) / (s.t - this.times[0]) : 0;
-    this.pos.feed(s);
-    if (s.fix >= 2) {
+    this.pos.feed(s, this.imuOn && this.nav.still);
+    if (s.fix >= 1) {
       if (s.t - this.fixT > 3) this.trail.gap();
       this.fixT = s.t;
       this.recent = [...this.recent.slice(-7), s];
@@ -83,15 +164,22 @@ class Engine {
     if (this.det.state === 'accel') {
       if (before !== 'accel') this.live = [];
       const tests = db.allTests.filter((t) => db.settings.tests.includes(t.id) && !isBrake(t) && !this.live.some((r) => r.testId === t.id));
-      for (const r of analyze(this.det.cur, tests, { rollout: db.settings.rollout, minHz: 8 })) { this.live.push(r); this.say(`${spoken(r.label)}, ${r.time.toFixed(2)}`); }
+      const got = analyze(this.det.cur, tests, { rollout: db.settings.rollout, minHz: 8 });
+      // spoken and shown at once, so already with the sensor worked in: the timeslip will say the same
+      const fine = got.length ? this.refined(this.det.cur) : null, better = fine ? analyze(fine.samples, tests, { rollout: db.settings.rollout, minHz: 8 }) : [];
+      for (const r of got.map((x) => better.find((y) => y.testId === x.testId) ?? x)) { this.live.push(r); this.say(`${spoken(r.label)}, ${r.time.toFixed(2)}`); }
     } else if (this.det.state === 'ready' && before !== 'ready' && this.good) this.say('Ready');
   }
   arm(on: boolean) { this.armed = on; this.det.finish(); this.det.reset(); this.live = []; }
 
   private onPull(p: Pull) {
-    const tests = db.allTests, all = analyze(p.samples, tests.filter((t) => isBrake(t) === p.brake), { rollout: db.settings.rollout });
+    const tests = db.allTests, fine = this.refined(p.samples), of = (s: Sample[]) => analyze(s, tests.filter((t) => isBrake(t) === p.brake), { rollout: db.settings.rollout });
+    const plain = of(p.samples), all = fine ? of(fine.samples) : plain, samples = fine?.samples ?? p.samples;
+    if (fine && !p.brake && Math.abs(fine.latency - this.nav.latency) > 0.001) {              // the true GPS delay, a little better with every run
+      this.nav.latency += 0.4 * (fine.latency - this.nav.latency); db.set({ latency: this.nav.latency });
+    }
     if (!all.some((r) => db.settings.tests.includes(r.testId))) return;      // nothing the driver asked for
-    const rec: DragRec = { ...this.base(p.samples), kind: 'drag', brake: p.brake, standing: p.standing, tests, results: all, samples: p.samples };
+    const rec: DragRec = { ...this.base(p.samples), kind: 'drag', brake: p.brake, standing: p.standing, tests, results: all, samples, ...(fine ? { gpsOnly: Object.fromEntries(plain.map((r) => [r.testId, r.time])) } : {}) };
     this.keep(rec);
     this.lastRun = rec;
     if (p.brake) { const r = all.find((x) => db.settings.tests.includes(x.testId))!; this.say(`${spoken(r.label)}, ${r.time.toFixed(2)} seconds`); }
