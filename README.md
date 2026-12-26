@@ -96,7 +96,8 @@ A GPS gap of up to 10 s is filled from the sensor, on the map and in a lap. A la
 ### Quick start data
 
 Orbits come from the German mapping agency BKG, free and without an account, and go to the receiver as u-blox MGA messages
-(`src/core/orbits.ts`). With the receiver's memory wiped, by a window with no signal above 20 dB-Hz, it had a 3D fix after 32 s.
+(`src/core/orbits.ts`). Tried with the receiver's memory wiped, by a window with very weak signals (mostly under 25 dB-Hz): with fresh
+data a 3D fix after 32 s in one try and none within 75 s in another; without data none in five tries of 60 to 90 s. Not yet tried outside.
 From a PC: `node --no-warnings tools/orbits.mjs COM3`.
 
 ## Tests
