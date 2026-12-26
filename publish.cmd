@@ -5,7 +5,9 @@ cd /d "%~dp0"
 call npm run -s typecheck || goto :fail
 call npm run -s test || goto :fail
 set "MSG=%*"
-if "%MSG%"=="" set "MSG=update"
+rem with or without quotes around it
+if defined MSG set "MSG=%MSG:"=%"
+if not defined MSG set "MSG=update"
 call npx eas-cli@latest update --branch main --environment production --message "%MSG%" --non-interactive || goto :fail
 echo Published. Close and reopen Apex in Expo Go to get it.
 exit /b 0
