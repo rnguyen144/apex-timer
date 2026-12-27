@@ -5,6 +5,7 @@ import { GpsParser, LineSplitter, newStatus, parseImu, parseStatus, type Status 
 import { simDrag, simLaps, toLine } from '../core/sim';
 import type { V3 } from '../core/mount';
 import { SimObd } from '../core/simcar';
+import { log } from './log';
 import { BOARD_URL, OLD_BOARD_URL } from './address';
 
 export type SourceKind = 'board' | 'phone' | 'demo-drag' | 'demo-lap';
@@ -46,6 +47,7 @@ export class BoardSource implements Source {
     const end = (why: string) => {
       if (ended) return;
       ended = true;
+      log.add('board', `${why} (${at}, was ${this.state})`);
       clearTimeout(slow); clearInterval(quiet);
       try { ws.close(); } catch {}
       if (this.stopped) return;
@@ -56,12 +58,13 @@ export class BoardSource implements Source {
     const slow = setTimeout(() => end('No answer. Is the phone on the board\'s Wi-Fi?'), 5000);
     // the board sends a status line every second: silence means the link is dead, whatever the socket says
     const quiet = setInterval(() => { if (this.state === 'open' && Date.now() - this.lastMsg > 4000) end('Connection lost'); }, 1000);
-    ws.onopen = () => { if (ended) return; clearTimeout(slow); this.state = 'open'; this.error = ''; this.status.aid = null; this.lastMsg = Date.now(); this.onOpen(); };
+    ws.onopen = () => { if (ended) return; clearTimeout(slow); this.state = 'open'; log.add('board', `connected ${at}`); this.error = ''; this.status.aid = null; this.lastMsg = Date.now(); this.onOpen(); };
     ws.onmessage = (e) => {
       if (ended || this.stopped || typeof e.data !== 'string') return;
       this.lastMsg = Date.now();
       split.feed(e.data, (l) => {
         this.onLine?.(l);
+        log.line(l);
         if (l.startsWith('# car') || l.startsWith('# cam') || l.startsWith('O,')) this.onCar(l);
         else if (l.startsWith('#')) parseStatus(l, this.status);
         else if (l[0] === 'I') { const i = parseImu(l); if (i) this.onImu(i.us, i.a, i.g); }
@@ -71,7 +74,7 @@ export class BoardSource implements Source {
     ws.onerror = () => end('Could not connect. Is the phone on the board\'s Wi-Fi?');
     ws.onclose = () => end('Disconnected');
   }
-  send(cmd: string) { if (this.state === 'open') this.ws.send(cmd); }
+  send(cmd: string) { log.add('>', `${this.state === 'open' ? '' : 'not sent: '}${cmd.slice(0, 200)}`); if (this.state === 'open') this.ws.send(cmd); }
   stop() { this.stopped = true; this.timers.forEach(clearTimeout); try { this.ws?.close(); } catch {} }
 }
 
@@ -89,6 +92,7 @@ export class PhoneSource implements Source {
         const c = x.coords, t = x.timestamp / 1000;
         if (this.stopped || t <= last) return;
         last = t;
+        log.add('P', JSON.stringify(x));
         onSample({ t, lat: c.latitude, lon: c.longitude, alt: c.altitude ?? 0, v: Math.max(0, c.speed ?? 0), hdg: c.heading && c.heading >= 0 ? c.heading : 0,
                    vd: NaN, hacc: c.accuracy ?? 99, sacc: 0.4, sats: 0, fix: (c.accuracy ?? 99) < 50 ? 3 : 0 });
       });

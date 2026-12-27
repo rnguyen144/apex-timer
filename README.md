@@ -119,6 +119,21 @@ Orbits come from the German mapping agency BKG, free and without an account, and
 data a 3D fix after 32 s in one try and none within 75 s in another; without data none in five tries of 60 to 90 s. Not yet tried outside.
 From a PC: `node --no-warnings tools/orbits.mjs COM3`.
 
+### The log, and getting it to a PC
+
+The app keeps a log by itself: every line from the board, once a second what the app makes of it (place on the map, speed, sensor,
+hold-ups), what the map shows, what was tapped, and errors. Up to 150 MB, about 5 hours with the motion sensor; then the oldest goes.
+
+1. PC: start `logs.cmd` and leave it open. Windows may ask once to allow Node on private networks.
+2. Phone on the same home Wi-Fi: **Setup > Log to a PC > Find my PC**. Needed once.
+
+From then on the log, recordings, cars and tracks are copied whenever the app is open and the PC is in reach. On the Apex Wi-Fi it
+waits. Everything lands in `C:\Ryan\apex-logs`, outside all repos because it shows where you were. Without a PC: **Share the newest part**.
+
+    node tools/log-read.mjs                the newest file summed up
+    node tools/log-read.mjs 5 events       the newest five, with everything that happened
+    node tools/log-read.mjs 1 states fused   the state lines that contain "fused"; also: gps, board
+
 ### Raw recordings
 
 **Setup > Board and GPS > More > Raw recording** saves everything the board sends and shares the file. On the PC,

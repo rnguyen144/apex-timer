@@ -32,3 +32,10 @@ function pick(accept: string, multiple: boolean): Promise<File[]> {
 }
 export async function pickText() { return Promise.all((await pick('*/*', true)).map(async (f) => ({ name: f.name, text: await f.text() }))); }
 export async function pickVideo(_from: 'photos' | 'files') { const [f] = await pick('video/*', false); return f ? URL.createObjectURL(f) : null; }
+
+const logs = new Map<string, string>();
+export function appendLog(name: string, text: string) { logs.set(name, (logs.get(name) ?? '') + text); }
+export const logList = () => [...logs].map(([name, t]) => ({ name, size: t.length })).sort((a, b) => (a.name < b.name ? -1 : 1));
+export const logPart = (name: string, from: number, n: number) => (logs.get(name) ?? '').slice(from, from + n);
+export const removeLog = (name: string) => { logs.delete(name); };
+export const fileSizes = () => listFiles().map((name) => ({ name, size: new TextEncoder().encode(readText(name) ?? '').length }));

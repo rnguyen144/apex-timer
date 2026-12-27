@@ -15,6 +15,7 @@ import { CarDataScreen } from './CarData';
 import { DeviceScreen } from './Device';
 import { TestsScreen } from './Drag';
 import { importFiles, ReportScreen } from './History';
+import { LogScreen, pcText } from './Log';
 import { TracksScreen } from './Tracks';
 import { ClipsScreen } from './Video';
 import { camText, GoProScreen } from './GoPro';
@@ -48,6 +49,7 @@ export function SetupScreen() {
         <Field label="Driver name on new recordings" value={driver} onChange={(v) => { setDriver(v); db.set({ driver: v.trim() }); }} />
       </Card>
       <Card title="Data">
+        <Item title="Log to a PC" sub={pcText()} right="›" onPress={go('Log to a PC', <LogScreen />)} />
         <Item title="Videos" sub={`${db.clips.length} in the app`} right="›" onPress={go('Videos', <ClipsScreen />)} />
         <Row style={{ marginTop: 12 }}>
           <Btn small title="Back up everything" onPress={() => attempt('Could not back up', () => shareText(`apex_backup_${new Date().toISOString().slice(0, 10)}.json`, db.backup(), 'application/json'))} />

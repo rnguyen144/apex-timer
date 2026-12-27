@@ -11,6 +11,7 @@ import type { Layer } from './layers';
 import type { MountState } from '../core/mount';
 import type { AutoRec } from '../core/camera';
 import { listFiles, readText, removeFile, writeText } from './files';
+import { log } from './log';
 
 
 export interface Settings {
@@ -26,6 +27,8 @@ export interface Settings {
   source: 'board' | 'phone' | '';
   /** GoPro: when to film by itself, and whether to stay connected all the time. */
   camAuto: AutoRec; camKeep: boolean;
+  /** The running log: keep one, with the motion sensor, and the PC it goes to. */
+  log: boolean; logImu: boolean; pc: { host: string; id: string; name: string } | null;
   /** Log every drive by itself. */
   autoLog: boolean;
   /** Channels on the live screen, and those charted for a run, a lap session and a drive. */
@@ -34,7 +37,7 @@ export interface Settings {
 const DEFAULTS: Settings = {
   units: 'imperial', rollout: true, voice: true, url: BOARD_URL, driver: '', carId: 'car1',
   tests: ['60ft', 'eighth', 'quarter', '0-60', '0-100', '60-130', '0-100k', '100-200k', '60-0', '100-0k'], custom: [], trackId: '', layer: 'satellite', weather: null, correct: false,
-  imu: true, mount: null, latency: LATENCY, place: null, source: '', autoLog: true, camAuto: 'off', camKeep: false, dash: [], views: {}, axis: 't', colorBy: 'speed',
+  imu: true, mount: null, latency: LATENCY, place: null, source: '', autoLog: true, camAuto: 'off', camKeep: false, log: true, logImu: true, pc: null, dash: [], views: {}, axis: 't', colorBy: 'speed',
 };
 
 export interface Best { on: number; off: number; end: number; dist: number; ok: boolean; label: string }
@@ -94,7 +97,7 @@ class Db {
   }
   private saveIndex() { this.index.sort((a, b) => b.date - a.date); put('index.json', this.index); this.version++; }
 
-  set(p: Partial<Settings>) { Object.assign(this.settings, p); put('settings.json', this.settings); this.version++; }
+  set(p: Partial<Settings>) { if (!('place' in p) && !('mount' in p)) log.add('set', JSON.stringify(p).slice(0, 400)); Object.assign(this.settings, p); put('settings.json', this.settings); this.version++; }
   /** After a new test was added: work it out for the runs already saved. */
   reindexRuns() { this.index = this.index.map((s) => { const r = s.kind === 'drag' ? this.load(s.id) : null; return r ? summarize(r, this.settings.custom) : s; }); this.saveIndex(); }
   get car(): Car { return this.cars.find((c) => c.id === this.settings.carId) ?? this.cars[0]; }
@@ -110,7 +113,9 @@ class Db {
       const a = r.samples[0].t + r.wallOff, b = r.samples[r.samples.length - 1].t + r.wallOff;
       r.video = this.clips.find((c) => c.startWall > 0 && c.startWall < b && c.startWall + c.dur > a) ?? null;
     }
+    const t0 = Date.now();
     writeText(`rec_${r.id}.json`, pack(r));
+    log.add('save', `${r.id} ${title(r)}, ${r.samples.length} samples, ${Date.now() - t0} ms`);
     this.remember(r);
     this.index = [...this.index.filter((s) => s.id !== r.id), summarize(r, this.settings.custom)];
     this.saveIndex();
@@ -181,4 +186,5 @@ class Db {
   timeOf(b: Best) { return this.settings.rollout ? b.on : b.off; }
 }
 export const db = new Db();
+log.on = db.settings.log; log.imu = db.settings.logImu;
 export const newId = () => Date.now().toString(36) + Math.floor(Math.random() * 1e6).toString(36);

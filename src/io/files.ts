@@ -60,3 +60,20 @@ export async function pickVideo(from: 'photos' | 'files'): Promise<string | null
   const r = await DocumentPicker.getDocumentAsync({ type: 'video/*', copyToCacheDirectory: true });
   return r.canceled ? null : r.assets[0].uri;
 }
+
+// ---- the log (log.ts), in a folder of its own. ASCII only, so a place in the file is also a place in the text.
+const logs = new Directory(Paths.document, 'apexlogs');
+export function appendLog(name: string, text: string) {
+  if (!logs.exists) logs.create({ intermediates: true, idempotent: true });
+  const f = new File(logs, name);
+  if (!f.exists) f.create();
+  f.writeSync(text, { append: true });
+}
+export function logList(): { name: string; size: number }[] { return logs.exists ? logs.list().filter((x) => x instanceof File).map((f) => ({ name: f.name, size: f.size ?? 0 })).sort((a, b) => (a.name < b.name ? -1 : 1)) : []; }
+export function logPart(name: string, from: number, n: number): string {
+  const h = new File(logs, name).open(FileMode.ReadOnly);
+  try { h.offset = from; const b = h.readBytesSync(n), out: string[] = []; for (let i = 0; i < b.length; i += 4096) out.push(String.fromCharCode(...b.subarray(i, i + 4096))); return out.join(''); } finally { h.close(); }
+}
+export function removeLog(name: string) { try { new File(logs, name).delete(); } catch {} }
+/** Names and sizes in bytes of the kept files. */
+export function fileSizes(): { name: string; size: number }[] { at('x'); return dir.list().filter((x) => x instanceof File).map((f) => ({ name: f.name, size: f.size ?? 0 })); }

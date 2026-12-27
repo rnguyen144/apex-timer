@@ -18,6 +18,8 @@ interface Props {
   onCentre?: (c: LatLon) => void; cross?: boolean; focus?: { at: LatLon; zoom: number; key: string } | null;
   height?: number; style?: any;
 }
+/** What the map shows, for the log. */
+export const mapSeen = { at: 0, lat: NaN, lon: NaN, z: 0, layer: '', follows: false, tiles: 0, wanted: 0, traces: 0 };
 const BINS = 12, NONE: Trace[] = [];
 /** Blue (slow) through green and yellow to red (fast). */
 export const speedColor = (f: number) => `hsl(${Math.round(225 * (1 - Math.max(0, Math.min(1, f))))}, 95%, 55%)`;
@@ -72,6 +74,7 @@ export function MapView({ traces = NONE, tail = NONE, gates = [], cars = [], fol
   const [cx, cy] = ok ? worldPx(cam.lat, cam.lon, cam.z) : [0, 0];
   const px = (p: LatLon): [number, number] => { const [x, y] = worldPx(p[0], p[1], cam.z); return [w / 2 + x - cx, h / 2 + y - cy]; };
   const tiles: React.ReactNode[] = [], tz = Math.max(1, Math.min(MAX_ZOOM, Math.round(cam.z))), k = 2 ** (cam.z - tz), ts = 256 * k;
+  let missing = 0;
   const range = (z: number) => { const f = 2 ** (z - cam.z) / 256; return { z, x0: Math.floor((cx - w / 2) * f), x1: Math.floor((cx + w / 2) * f), y0: Math.floor((cy - h / 2) * f), y1: Math.floor((cy + h / 2) * f) }; };
   if (ok) {
     const r = range(tz);
@@ -80,10 +83,12 @@ export function MapView({ traces = NONE, tail = NONE, gates = [], cars = [], fol
       const uri = tileUri(layer, tz, x, y);
       if (uri) { tiles.push(<Image key={`${layer}${tz}/${x}/${y}`} source={{ uri }} fadeDuration={0} style={box} />); continue; }
       // until it arrives: the matching quarter of a wider tile, if that one is here
+      missing++;
       const up = tz > 3 ? tileUri(layer, tz - 1, x >> 1, y >> 1) : null;
       if (up) tiles.push(<View key={`p${tz}/${x}/${y}`} style={[box, { overflow: 'hidden' }]}><Image source={{ uri: up }} fadeDuration={0} style={{ position: 'absolute', left: -(x & 1) * ts, top: -(y & 1) * ts, width: 2 * ts, height: 2 * ts }} /></View>);
     }
   }
+  if (ok) Object.assign(mapSeen, { at: Date.now(), lat: cam.lat, lon: cam.lon, z: cam.z, layer, follows: cam.following, tiles: tiles.length, wanted: missing, traces: traces.length });
   // The traces are drawn on a sheet larger than the screen. Following a car only slides the sheet; it is
   // drawn again after a zoom, or when its edge comes near.
   const o = org.current, z0 = 2 ** cam.z, ax = cx / z0, ay = cy / z0, first = traces[0]?.pts[0] ?? tail[0]?.pts[0];

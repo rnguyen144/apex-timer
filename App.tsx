@@ -7,6 +7,7 @@ import { C, NavCtx, T, useLow, VisibleCtx, type Nav } from './src/ui/kit';
 import { orbits } from './src/io/orbits';
 import Svg, { Path } from 'react-native-svg';
 import { engine } from './src/engine';
+import { log } from './src/io/log';
 import { StatusStrip } from './src/ui/Status';
 import { LiveScreen } from './src/screens/Live';
 import { TimingScreen } from './src/screens/Timing';
@@ -22,6 +23,7 @@ const TABS: [string, React.ComponentType, string][] = [
 /** One broken screen must not take the timer down with it. */
 class Guard extends React.Component<{ children: React.ReactNode }, { err: string }> {
   state = { err: '' };
+  componentDidCatch(e: any, i: any) { log.add('error', `screen: ${e?.message ?? e} ${String(i?.componentStack ?? '').slice(0, 600)}`); }
   static getDerivedStateFromError(e: any) { return { err: String(e?.message ?? e) }; }
   render() {
     return this.state.err ? <View style={{ padding: 24, gap: 12 }}><Text style={T.big}>This screen stopped working</Text><Text style={T.dim}>{this.state.err}</Text><Pressable accessibilityRole="button" onPress={() => this.setState({ err: '' })}><Text style={{ color: C.accent, fontSize: 16 }}>Try again</Text></Pressable></View> : this.props.children;
@@ -38,9 +40,9 @@ export default function App() {
   const next = useRef(1);
   useEffect(() => { void orbits.refresh(); engine.resume(); }, []);              // while there is still internet
   const nav = useMemo<Nav>(() => ({
-    push: (title, node) => { const key = next.current++; setStack((s) => [...s, { key, title, node }]); },
-    pop: () => setStack((s) => s.slice(0, -1)),
-    tab: (i) => { setStack([]); setTab(i); },
+    push: (title, node) => { log.add('open', title); const key = next.current++; setStack((s) => [...s, { key, title, node }]); },
+    pop: () => { log.add('back'); setStack((s) => s.slice(0, -1)); },
+    tab: (i) => { log.add('tab', TABS[i][0]); setStack([]); setTab(i); },
   }), []);
   useEffect(() => {
     const h = BackHandler.addEventListener('hardwareBackPress', () => { if (!stack.length && tab === 0) return false; if (stack.length) nav.pop(); else setTab(0); return true; });
@@ -56,7 +58,7 @@ export default function App() {
           {/* tabs at the bottom, or at the side when the phone lies down */}
           <View style={{ flex: 1, flexDirection: low ? 'row' : 'column-reverse' }}>
           {!top ? <View style={low ? st.rail : st.tabs}>{TABS.map(([name, , icon], i) => (
-            <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{ selected: i === tab }} onPress={() => setTab(i)} style={[{ flex: 1, alignItems: 'center' }, low ? { justifyContent: 'center', borderLeftWidth: 3, borderLeftColor: i === tab ? C.accent : 'transparent' } : { paddingTop: 7, paddingBottom: 6, borderTopWidth: 3, borderTopColor: i === tab ? C.accent : 'transparent' }]}>
+            <Pressable key={name} accessibilityRole="tab" accessibilityLabel={name} accessibilityState={{ selected: i === tab }} onPress={() => { log.add('tab', name); setTab(i); }} style={[{ flex: 1, alignItems: 'center' }, low ? { justifyContent: 'center', borderLeftWidth: 3, borderLeftColor: i === tab ? C.accent : 'transparent' } : { paddingTop: 7, paddingBottom: 6, borderTopWidth: 3, borderTopColor: i === tab ? C.accent : 'transparent' }]}>
               <Svg width={24} height={24} viewBox="0 0 24 24"><Path d={icon} stroke={i === tab ? C.accent : C.dim} strokeWidth={2} fill="none" strokeLinecap="round" strokeLinejoin="round" /></Svg>
               <Text style={{ color: i === tab ? C.text : C.dim, fontSize: 12, fontWeight: '700', marginTop: 2 }}>{name}</Text>
             </Pressable>))}</View> : null}

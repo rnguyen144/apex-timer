@@ -17,7 +17,12 @@ import { LapTimer, lapSamples, nearestTrack, RefLap, type LapEvent } from './cor
 import { simLaps } from './core/sim';
 import { lapTime, signed } from './core/units';
 import type { DragRec, LapRec, Rec, Result, Sample, Track } from './core/types';
+import { brief } from './core/logtext';
 import { db, newId } from './io/db';
+import { log } from './io/log';
+import { pc } from './io/pc';
+import { tileStats } from './io/tiles';
+import { mapSeen } from './ui/MapView';
 import { fetchWeather } from './io/online';
 import { orbits } from './io/orbits';
 import { BoardSource, DemoSource, PhoneSource, type Source, type SourceKind } from './io/sources';
@@ -77,13 +82,28 @@ class Engine {
   private film = new AutoFilm();
   private camTimer = setInterval(() => this.camTick(), 500);
 
-  constructor() { db.sub(() => this.setCar()); }
+  // the log: once a second what the app makes of the readings
+  private logTimer = setInterval(() => this.logState(), 1000);
+  private logged = { err: '', at: 0 };
+  private logState() {
+    const l = this.last, n = this.nav, d = this.det.state, lag = log.takeLag(), now = Date.now();
+    if (this.error !== this.logged.err) { this.logged.err = this.error; if (this.error) log.add('error', this.error); }
+    if (!this.source && lag < 300 && now - this.logged.at < 30000) return;
+    this.logged.at = now;
+    const p = this.pos, m = now - mapSeen.at < 1500 ? { z: mapSeen.z, at: [mapSeen.lat, mapSeen.lon], layer: mapSeen.layer, follows: mapSeen.follows, tiles: mapSeen.tiles, wanted: mapSeen.wanted, traces: mapSeen.traces } : undefined;
+    log.add('A', brief({ src: this.source?.kind, st: this.source?.state, age: now - this.lastAt, hz: this.hz, fix: l?.fix, sats: l?.sats, err: this.posError, v: this.speed, gps: l && [l.lat, l.lon, l.v], pos: p.at, still: p.still, stray: p.wander, hdg: p.hdg,
+      trail: [this.trail.version, this.trail.chunks.length, this.trail.tail.pts.length], g: this.g, imu: this.imuOn, fused: this.fused, parked: n.still, mount: [n.mount.progress, n.mount.ready], delay: n.latency, det: d, armed: this.armed, lap: this.lap ? [this.lap.laps.length, this.lap.running] : undefined,
+      drive: this.drive?.samples.length, car: this.car.linked ? [this.car.status.state, this.car.status.rate] : undefined, cam: this.cam.linked ? [this.cam.status.state, this.cam.status.view, this.cam.status.rec] : undefined, map: m, dl: [tileStats.pending, tileStats.failed], lag }));
+  }
+
+  constructor() { db.sub(() => this.setCar()); pc.start(); }
 
   /** When the app opens: the same as last time. */
   resume() { if (!this.source && db.settings.source) this.connect(db.settings.source); }
 
   connect(kind: SourceKind) {
     this.disconnect();
+    log.add('source', kind);
     if (kind === 'board' || kind === 'phone') { if (db.settings.source !== kind) db.set({ source: kind }); }
     this.car.clear(); this.cam.clear(); this.base.clear(); this.base.setDefs([...BASE], []); this.carKey = ''; this.scanned = ''; this.lead = []; this.setCar();
     this.det.reset();
@@ -351,7 +371,7 @@ class Engine {
       for (const r of got.map((x) => better.find((y) => y.testId === x.testId) ?? x)) { this.live.push(r); this.say(`${spoken(r.label)}, ${r.time.toFixed(2)}`); }
     } else if (this.det.state === 'ready' && before !== 'ready' && this.good) this.say('Ready');
   }
-  arm(on: boolean) { this.armed = on; this.det.finish(); this.det.reset(); this.live = []; }
+  arm(on: boolean) { log.add('arm', String(on)); this.armed = on; this.det.finish(); this.det.reset(); this.live = []; }
 
   private onPull(p: Pull) {
     const tests = db.allTests, fine = this.refined(p.samples), of = (s: Sample[]) => analyze(s, tests.filter((t) => isBrake(t) === p.brake), { rollout: db.settings.rollout });
@@ -359,6 +379,7 @@ class Engine {
     if (fine && !p.brake && Math.abs(fine.latency - this.nav.latency) > 0.001) {              // the true GPS delay, a little better with every run
       this.nav.latency += 0.4 * (fine.latency - this.nav.latency); db.set({ latency: this.nav.latency });
     }
+    log.add('run', JSON.stringify({ brake: p.brake, standing: p.standing, n: p.samples.length, fused: !!fine, times: Object.fromEntries(all.map((r) => [r.testId, r.time])), gps: Object.fromEntries(plain.map((r) => [r.testId, r.time])) }));
     if (!all.some((r) => db.settings.tests.includes(r.testId))) return;      // nothing the driver asked for
     const rec: DragRec = { ...this.base_(p.samples), kind: 'drag', brake: p.brake, standing: p.standing, tests, results: all, samples, ch: this.car.slice(samples[0].t, samples[samples.length - 1].t), ...(fine ? { gpsOnly: Object.fromEntries(plain.map((r) => [r.testId, r.time])) } : {}) };
     this.keep(rec);
@@ -421,6 +442,7 @@ class Engine {
 
   private onLap(e: LapEvent) {
     const best = e.type === 'lap' && e.best;
+    log.add('lap', JSON.stringify(e).slice(0, 400));
     if (e.type === 'start') this.lapMsg = 'Lap started';
     else if (e.type === 'sector') { this.lapMsg = `Sector ${e.sector! + 1}: ${e.time!.toFixed(2)}${e.best ? ' (best)' : ''}`; if (Number.isFinite(this.lap?.delta ?? NaN)) this.say(`${signed(this.lap!.delta, 1).replace('+', 'plus ').replace('-', 'minus ')}`); }
     else { this.lapMsg = `Lap ${e.lap!.n}: ${lapTime(e.lap!.time)}${best ? ' (best)' : ''}`; this.say(`${best ? 'Best lap. ' : ''}${spokenLap(e.lap!.time)}`); }
@@ -442,7 +464,7 @@ class Engine {
   }
 
   // ---- other
-  say(text: string) { if (db.settings.voice) try { Speech.speak(text, { rate: 1.05 }); } catch {} }
+  say(text: string) { log.add('say', text); if (db.settings.voice) try { Speech.speak(text, { rate: 1.05 }); } catch {} }
   async updateWeather(lat?: number, lon?: number) {
     const s = this.last;
     const la = lat ?? s?.lat, lo = lon ?? s?.lon;
@@ -451,7 +473,7 @@ class Engine {
     db.set({ weather: w });
     return w;
   }
-  dispose() { clearInterval(this.camTimer); this.disconnect(); }
+  dispose() { clearInterval(this.camTimer); clearInterval(this.logTimer); this.disconnect(); }
 }
 
 const DEF: Record<string, Def> = Object.fromEntries([...BASE, ...WORKED].map((d) => [d.id, d]));

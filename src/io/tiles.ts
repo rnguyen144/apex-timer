@@ -1,11 +1,12 @@
 // Map tiles, kept on the phone once seen so maps work on the board's Wi-Fi (no internet).
 import { Directory, File, Paths } from 'expo-file-system';
+import { log } from './log';
 import { LAYERS, MAX_ZOOM, type Layer } from './layers';
 
 const dir = new Directory(Paths.document, 'tiles');
 const ready = new Map<string, string>(), looked = new Map<string, number>(), queued = new Set<string>(), failed = new Map<string, number>();
 const queue: { k: string; url: string }[] = [];
-let running = 0;
+let running = 0, told = 0;
 export const tileStats = { pending: 0, failed: 0 };
 
 function pump() {
@@ -16,7 +17,7 @@ function pump() {
     const f = new File(dir, k);
     File.downloadFileAsync(url, f, { idempotent: true })
       .then(() => { ready.set(k, f.uri); failed.delete(k); tileStats.failed = 0; })
-      .catch(() => { failed.set(k, Date.now()); tileStats.failed++; try { if (f.exists) f.delete(); } catch {} })
+      .catch((e) => { failed.set(k, Date.now()); tileStats.failed++; if (Date.now() - told > 10000) { told = Date.now(); log.add('tile', `${k} failed (${tileStats.failed} in a row): ${String(e?.message ?? e).slice(0, 200)}`); } try { if (f.exists) f.delete(); } catch {} })
       .finally(() => { running--; queued.delete(k); tileStats.pending = queue.length + running; pump(); });
   }
   tileStats.pending = queue.length + running;
