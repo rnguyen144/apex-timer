@@ -15,6 +15,7 @@ import { CarDataScreen } from './CarData';
 import { DeviceScreen } from './Device';
 import { TestsScreen } from './Drag';
 import { importFiles, ReportScreen } from './History';
+import { BUILT, VERSION } from '../version';
 import { LogScreen, pcText } from './Log';
 import { TracksScreen } from './Tracks';
 import { ClipsScreen } from './Video';
@@ -26,6 +27,7 @@ export function SetupScreen() {
   const lb = st.units === 'imperial', drives = db.index.filter((s) => s.auto);
   return (
     <Page>
+      <Text testID="version" style={[T.dim, { marginBottom: 10, marginLeft: 4 }]}>Apex version {VERSION}{BUILT ? `, ${BUILT}` : ''}</Text>
       <Card title="Car">
         <Item title={c.name} sub={[c.year, c.power && `${c.power} hp`, lb ? `${Math.round(c.weightKg / LB)} lb` : `${c.weightKg} kg`].filter(Boolean).join(', ')} mark={C.accent} right="›" onPress={go('Car', <CarScreen car={c} />)} />
         <Item title="Car data" sub={o?.pids ? `${defsFor(o).filter((d) => d.tx === '0' && d.req.startsWith('01')).length} standard values found, ${PROFILES.find((p) => p.id === (o.profile ?? ''))?.name}` : 'Engine speed, temperatures and more from the OBD port'} right="›" onPress={go('Car data', <CarDataScreen />)} />

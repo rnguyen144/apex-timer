@@ -1,6 +1,7 @@
 // A running log on the phone of what the board sent, what the app made of it, and what happened. pc.ts sends it to a PC.
 import { AppState, Platform } from 'react-native';
 import { ascii, logName, tooMuch } from '../core/logtext';
+import { VERSION } from '../version';
 import { appendLog, logList, removeLog } from './files';
 
 const SEGMENT = 2e6, CAP = 150e6;       // bytes a file; bytes in all: some 5 hours with everything, then the oldest go
@@ -26,7 +27,7 @@ class Logbook {
   private begin() {
     const now = new Date();
     this.name = logName(now); this.t0 = now.getTime(); this.size = 0;
-    this.buf = [`# apex-log 1 start=${this.t0} zone=${-now.getTimezoneOffset()} system=${Platform.OS} ${Platform.Version ?? ''}`];
+    this.buf = [`# apex-log 1 app=${VERSION} start=${this.t0} zone=${-now.getTimezoneOffset()} system=${Platform.OS} ${Platform.Version ?? ''}`];
   }
   add(kind: string, text = '') {
     if (!this.on) return;

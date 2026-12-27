@@ -18,7 +18,7 @@ for (const file of files) {
       else if (x[0] === 'I') imu++; else if (x[0] === 'O') car++; else if (x.startsWith('# sky')) sky = x; else if (/^# (boot|ERR|WARN|cfg)/.test(x)) ev.push([t, 'board', x]);
     } else if (k === 'A') { try { const a = JSON.parse(x); st.push({ t, ...a }); if (show === 'states' && x.includes(find)) console.log(at(t), x); } catch {} } else if (k !== 'P') ev.push([t, k, x]);
   }
-  console.log(`\n${path.basename(file)}  ${new Date(start).toLocaleString()} to ${at(end)}, ${(text.length / 1e6).toFixed(2)} MB`);
+  console.log(`\n${path.basename(file)}  ${new Date(start).toLocaleString()} to ${at(end)}, ${(text.length / 1e6).toFixed(2)} MB, app version ${/ app=(\d+)/.exec(text.slice(0, 200))?.[1] ?? '?'}`);
   if (g.length > 1) {
     const s = (g[g.length - 1].t - g[0].t) / 1000, gaps = g.slice(1).map((x, i) => x.t - g[i].t), fix = g.filter((x) => x.fix >= 3);
     console.log(`GPS     ${g.length} readings, ${f1(g.length / s)} a second; pauses over 1 s: ${gaps.filter((x) => x > 1000).length}, longest ${f1(Math.max(...gaps) / 1000)} s`);
