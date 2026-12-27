@@ -84,7 +84,7 @@ function MotionCard() {
     : !e.imuOn ? 'Waiting for readings'
     : m.ready ? 'In use. It fills in between GPS readings, times launches, and bridges short GPS gaps.'
     : !m.levelled ? 'Step 1: waiting for a full stop of about 5 seconds, with Apex open. Stay in the car and leave the board where it is.'
-    : Number.isNaN(m.bias[0]) ? 'Waiting for a short full stop, to set the sensor to zero. It does this each time Apex opens.'
+    : Number.isNaN(m.bias[0]) ? 'Waiting for a short full stop, to set the sensor to zero. Only needed once: Apex remembers it.'
     : !e.good ? 'Waiting for better GPS. What it learned so far is kept.'
     : 'Step 2: just drive. It learns which way the board points from speeding up, braking and turning, usually within a few minutes. Steady cruising adds nothing. Until it is done, GPS alone times the runs.';
   return (

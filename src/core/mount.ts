@@ -8,8 +8,8 @@ export type M3 = [V3, V3, V3];
 /** One reading of the motion sensor: m/s2 and deg/s, sensor axes; t in GPS seconds. */
 export interface Imu { t: number; a: V3; g: V3 }
 export interface GpsV { t: number; ok: boolean; v: number; hdg: number; sacc: number }
-/** `g`: sum of gravity over `n` still seconds. `y`: the five sums the forward direction comes from. `best`: the most it ever showed as learned. */
-export interface MountState { g: V3; n: number; y: number[]; pairs: number; best?: number }
+/** `g`: sum of gravity over `n` still seconds. `y`: the five sums the forward direction comes from. `best`: the most it ever showed as learned. `bias`: the gyro's offset. */
+export interface MountState { g: V3; n: number; y: number[]; pairs: number; best?: number; bias?: V3 }
 
 const D2R = Math.PI / 180;
 const fresh = (): MountState => ({ g: [0, 0, 0], n: 0, y: [0, 0, 0, 0, 0], pairs: 0, best: 0 });
@@ -39,8 +39,9 @@ const MAX_N = 600;                     // seconds of gravity remembered
 
 export class Mount {
   R: M3 = I3;
-  /** Gyro offset, deg/s, sensor axes. NaN until the first still second. */
+  /** Gyro offset, deg/s, sensor axes. From last time, until the first still second measures it anew. NaN when never measured. */
   bias: V3 = [NaN, NaN, NaN];
+  private biasNow = false;             // measured since the app opened
   /** Nothing moves: the sensor says so by itself, without GPS. */
   still = false;
   yawStd = NaN;                        // deg
@@ -65,10 +66,11 @@ export class Mount {
     if (!state || !valid(state)) return;
     this.s = { ...fresh(), g: [...state.g], n: state.n };                  // nine sums: from version 1, spoiled by GPS headings; its tilt is good
     if (state.y.length === 5) Object.assign(this.s, { y: [...state.y], pairs: state.pairs, best: state.best || 0 });
+    if (state.bias?.length === 3 && state.bias.every(Number.isFinite)) this.bias = [...state.bias];
     this.sure = this.s.best === 1;                                         // was in use: goes on unless it is really lost
     this.solve();
   }
-  get state(): MountState { return this.s; }
+  get state(): MountState { return Number.isNaN(this.bias[0]) ? this.s : { ...this.s, bias: this.bias }; }
   get levelled() { return this.s.n >= ZERO_S; }
   get ready() { return this.levelled && this.sure; }
   /** 0 to 1, for showing how far the learning is. Doesn't fall in a stretch of poor GPS; starts over when the board was moved. */
@@ -127,7 +129,7 @@ export class Mount {
     if (!this.still) { this.off = 0; return; }
     this.rolling = false;
     this.rest = m; this.jolt = Math.max(0.3, 3 * sa);
-    const k = Number.isNaN(this.bias[0]) ? 1 : 0.1;
+    const k = this.biasNow ? 0.1 : 1; this.biasNow = true;
     this.bias = w.map((x, i) => (k === 1 ? x : this.bias[i] + k * (x - this.bias[i]))) as V3;
     if (this.levelled) {
       const c = dot(m, this.s.g) / Math.sqrt(dot(m, m) * dot(this.s.g, this.s.g));

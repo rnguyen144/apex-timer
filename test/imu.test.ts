@@ -58,6 +58,21 @@ test('poor GPS headings and hills: still learns, the percentage never falls, and
   }
 });
 
+test('opened again while driving: goes on learning without a stop', () => {
+  const R = mounting(200, 30, 10), town = simTown(600, { seed: 31, hz: 10 }), imu = simImu(town.v, town.h, 2000, 2600, { R, seed: 31 });
+  const first = new Nav(new Mount()); simImu(() => 0, () => 0, 1900, 1910, { R, seed: 3 }).forEach((x) => first.feedImu(x));
+  const saved = JSON.parse(JSON.stringify(first.mount.state));
+  assert.ok(first.mount.levelled && !first.ready && saved.bias.every(Number.isFinite));
+  // only the stretches in which the car drives, so it never gets to see a stop
+  const learn = (state: any) => { const nav = new Nav(new Mount(state)); play(nav, town.samples.filter((s) => town.v(s.t) > 2.5), imu.filter((x) => town.v(x.t) > 2.5), 0.05); return nav.mount; };
+  const m = learn(saved);
+  assert.ok(m.ready && deg(R, m.R) < 5, `${deg(R, m.R)} deg off, +-${m.yawStd}`);
+  assert.equal(learn({ ...saved, bias: undefined }).state.pairs, 0);
+  // an offset that changed since is replaced at the first stop
+  const warm = new Mount({ ...saved, bias: [1, 1, 1] }); simImu(() => 0, () => 0, 3000, 3002, { R, seed: 3 }).forEach((x) => warm.feedImu(x));
+  assert.ok(warm.bias.every((b, i) => Math.abs(b - saved.bias[i]) < 0.1));
+});
+
 test('runs: closer to the truth than GPS alone', () => {
   for (const hz of [18, 10]) {
     const eG: Record<string, number[]> = {}, eF: Record<string, number[]> = {}, lat: number[] = [];
