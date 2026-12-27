@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { ascii, brief, logName, nearby, tooMuch } from '../src/core/logtext.ts';
+import { ascii, brief, logName, nearby, pcAddress, tooMuch } from '../src/core/logtext.ts';
 
 test('log text: one line, plain characters', () => {
   assert.equal(ascii('a\nb\u00b0 "x"'), 'a | b\\u00b0 "x"'); assert.equal(brief({ a: 1.123456789, b: NaN, c: 1766000000123.456, d: [33.12345678] }), '{"a":1.1234568,"b":null,"c":1766000000123.46,"d":[33.1234568]}');
@@ -17,6 +17,12 @@ test('oldest logs go first, never the newest', () => {
 test('where to look for the PC', () => {
   const a = nearby('192.168.5.20'); assert.equal(a.length, 4 * 254 - 1); assert.ok(a.slice(0, 253).every((x) => x.startsWith('192.168.5.'))); assert.ok(a.includes('192.168.4.96') && a.includes('192.168.7.1'));
   for (const x of ['192.168.77.10', '25.3.4.5', '', '0.0.0.0']) assert.deepEqual(nearby(x), []);
+});
+test('address or link of the PC', () => {
+  const k = 'ab'.repeat(24);
+  assert.deepEqual(pcAddress(' 192.168.4.96 ', 8765), { base: 'http://192.168.4.96:8765', key: '' }); assert.deepEqual(pcAddress('http://pc:99/', 8765), { base: 'http://pc:99', key: '' });
+  assert.deepEqual(pcAddress(`https://a-b.trycloudflare.com/#${k}`, 8765), { base: 'https://a-b.trycloudflare.com', key: k });
+  for (const x of ['', 'https://a.b.com', `http://a.b.com/#${k}`, 'a b', `https://a.b.com/#${k.slice(0, 9)}`]) assert.equal(pcAddress(x, 8765), null);
 });
 test('receiver: goes on where it was, takes no odd names', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'apexlog-')), port = 18765 + Math.floor(Math.random() * 1000), p = spawn(process.execPath, ['tools/log-server.mjs', String(port), dir]), u = `http://127.0.0.1:${port}`;

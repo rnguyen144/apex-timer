@@ -130,6 +130,10 @@ hold-ups), what the map shows, what was tapped, and errors. Up to 150 MB, about 
 From then on the log, recordings, cars and tracks are copied whenever the app is open and the PC is in reach. On the Apex Wi-Fi it
 waits. Everything lands in `C:\Ryan\apex-logs`, outside all repos because it shows where you were. Without a PC: **Share the newest part**.
 
+Away from home: start `logs-outside.cmd` instead. It needs `cloudflared.exe` in `C:\Ryan\tools\cloudflared` and shows a link to paste in the
+app (also in `C:\Ryan\apex-logs\link.txt`). The log then goes over the internet through a Cloudflare tunnel, some 25 MB an hour. The link changes at every
+start and holds a secret key; without it the receiver refuses everything, and it never gives out what it holds, only names and sizes.
+
     node tools/log-read.mjs                the newest file summed up
     node tools/log-read.mjs 5 events       the newest five, with everything that happened
     node tools/log-read.mjs 1 states fused   the state lines that contain "fused"; also: gps, board

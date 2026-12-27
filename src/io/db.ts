@@ -28,7 +28,7 @@ export interface Settings {
   /** GoPro: when to film by itself, and whether to stay connected all the time. */
   camAuto: AutoRec; camKeep: boolean;
   /** The running log: keep one, with the motion sensor, and the PC it goes to. */
-  log: boolean; logImu: boolean; pc: { host: string; id: string; name: string } | null;
+  log: boolean; logImu: boolean; pc: { base: string; key: string; id: string; name: string } | null;
   /** Log every drive by itself. */
   autoLog: boolean;
   /** Channels on the live screen, and those charted for a run, a lap session and a drive. */
@@ -97,7 +97,7 @@ class Db {
   }
   private saveIndex() { this.index.sort((a, b) => b.date - a.date); put('index.json', this.index); this.version++; }
 
-  set(p: Partial<Settings>) { if (!('place' in p) && !('mount' in p)) log.add('set', JSON.stringify(p).slice(0, 400)); Object.assign(this.settings, p); put('settings.json', this.settings); this.version++; }
+  set(p: Partial<Settings>) { if (!('place' in p) && !('mount' in p)) log.add('set', JSON.stringify('pc' in p ? { pc: !!p.pc } : p).slice(0, 400)); Object.assign(this.settings, p); put('settings.json', this.settings); this.version++; }
   /** After a new test was added: work it out for the runs already saved. */
   reindexRuns() { this.index = this.index.map((s) => { const r = s.kind === 'drag' ? this.load(s.id) : null; return r ? summarize(r, this.settings.custom) : s; }); this.saveIndex(); }
   get car(): Car { return this.cars.find((c) => c.id === this.settings.carId) ?? this.cars[0]; }
@@ -152,7 +152,7 @@ class Db {
 
   /** Everything but map tiles and videos, as one text. */
   backup(): string {
-    return JSON.stringify({ apexBackup: 1, settings: this.settings, cars: this.cars.map((c) => ({ ...c, photo: '' })), tracks: this.tracks, recs: this.index.map((s) => readText(`rec_${s.id}.json`)).filter(Boolean) });
+    return JSON.stringify({ apexBackup: 1, settings: { ...this.settings, pc: null }, cars: this.cars.map((c) => ({ ...c, photo: '' })), tracks: this.tracks, recs: this.index.map((s) => readText(`rec_${s.id}.json`)).filter(Boolean) });
   }
   /** Adds what isn't here yet; nothing already on the phone is replaced. Returns the number of recordings added. */
   restore(text: string): number {
