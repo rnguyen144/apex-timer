@@ -1,15 +1,18 @@
 // How the board sits in the car, learned while driving. After MountLearner in XIAO-C6-GPS-IMU's viewer.
 //  1. Down: in a still second the sensor feels only gravity. That gives the tilt.
-//  2. Forward: speeding up, braking and turning seen by the GPS are matched with what the sensor felt.
+//  2. Forward: speeding up and braking as GPS sees them, and turning as the gyro sees it (GPS speed times turn rate),
+//     are matched with what the sensor felt. Not the GPS heading: in town it jumps about, and shows turns nobody made.
 // Vehicle axes: x forward, y left, z up. It relearns when the board has been moved.
 export type V3 = [number, number, number];
 export type M3 = [V3, V3, V3];
 /** One reading of the motion sensor: m/s2 and deg/s, sensor axes; t in GPS seconds. */
 export interface Imu { t: number; a: V3; g: V3 }
 export interface GpsV { t: number; ok: boolean; v: number; hdg: number; sacc: number }
-export interface MountState { g: V3; n: number; y: number[]; pairs: number }
+/** `g`: sum of gravity over `n` still seconds. `y`: the five sums the forward direction comes from. `best`: the most it ever showed as learned. */
+export interface MountState { g: V3; n: number; y: number[]; pairs: number; best?: number }
 
 const D2R = Math.PI / 180;
+const fresh = (): MountState => ({ g: [0, 0, 0], n: 0, y: [0, 0, 0, 0, 0], pairs: 0, best: 0 });
 export const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 export const mul = (m: M3, v: V3): V3 => [dot(m[0], v), dot(m[1], v), dot(m[2], v)];
 const I3: M3 = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
@@ -27,9 +30,11 @@ export function levelling(u: V3): M3 {
 
 const ZERO_S = 5;                      // still seconds before the tilt counts
 const MOVED_DEG = 6, MOVED_S = 5;      // tilt this far off for this many still seconds: the board was moved
-const MIN_V = 4, MIN_ACC = 0.6;        // m/s, m/s2: below these GPS says too little about direction
+const MIN_V = 2, MIN_ACC = 0.6;        // m/s, m/s2: below these there is too little to compare
 const PER_S = 10, CORR_S = 6;          // comparisons a second; their errors are shared over about 6 s
-const YAW_OK = 3, MIN_PAIRS = 100;     // deg (one sigma)
+const YAW_OK = 3, YAW_LOST = 5;        // deg (one sigma): sure enough to use, and too unsure to go on using
+const MIN_PAIRS = 100;
+const SLOW_S = 10;                     // s: changes slower than this count as hill, not as driving
 const MAX_N = 600;                     // seconds of gravity remembered
 
 export class Mount {
@@ -42,7 +47,10 @@ export class Mount {
   /** How much the last second shook, m/s2: walking with the board gives 1 or more, a parked car 0.5 at most. */
   shake = 0;
   onReset: () => void = () => {};
-  private s: MountState = { g: [0, 0, 0], n: 0, y: new Array(9).fill(0), pairs: 0 };
+  private s: MountState = fresh();
+  private sure = false;
+  private slow = [0, 0, 0, 0];         // forward and left as GPS and gyro have it, and the sensor's two level axes: lately
+  private slowT = NaN;
   private rest: V3 = [0, 0, 0];         // what it felt while still
   private block: Imu[] = [];
   private buf: Imu[] = [];
@@ -53,15 +61,27 @@ export class Mount {
   private rolling = false;             // GPS last said the car was driving
   private lev: M3 = I3;
 
-  constructor(state?: MountState | null) { if (state && valid(state)) { this.s = { ...state, g: [...state.g], y: [...state.y] }; this.solve(); } }
+  constructor(state?: MountState | null) {
+    if (!state || !valid(state)) return;
+    this.s = { ...fresh(), g: [...state.g], n: state.n };                  // nine sums: from version 1, spoiled by GPS headings; its tilt is good
+    if (state.y.length === 5) Object.assign(this.s, { y: [...state.y], pairs: state.pairs, best: state.best || 0 });
+    this.sure = this.s.best === 1;                                         // was in use: goes on unless it is really lost
+    this.solve();
+  }
   get state(): MountState { return this.s; }
   get levelled() { return this.s.n >= ZERO_S; }
-  get ready() { return this.levelled && this.s.pairs >= MIN_PAIRS && this.yawStd < YAW_OK; }
-  /** 0 to 1, for showing how far the learning is. */
-  get progress() { return this.ready ? 1 : Math.min(0.99, 0.1 * Math.min(1, this.s.n / ZERO_S) + 0.9 * Math.min(this.s.pairs / MIN_PAIRS, Number.isFinite(this.yawStd) ? (YAW_OK / this.yawStd) ** 2 : 0)); }
-  forget() { this.s = { g: [0, 0, 0], n: 0, y: new Array(9).fill(0), pairs: 0 }; this.off = 0; this.solve(); this.onReset(); }
+  get ready() { return this.levelled && this.sure; }
+  /** 0 to 1, for showing how far the learning is. Doesn't fall in a stretch of poor GPS; starts over when the board was moved. */
+  get progress() { return this.ready ? 1 : Math.max(this.s.best || 0, this.now()); }
+  private now() { return Math.min(0.99, 0.1 * Math.min(1, this.s.n / ZERO_S) + 0.9 * Math.min(this.s.pairs / MIN_PAIRS, Number.isFinite(this.yawStd) ? (YAW_OK / this.yawStd) ** 2 : 0)); }
+  private judge() {
+    const was = this.sure;
+    this.sure = this.levelled && this.s.pairs >= MIN_PAIRS && this.yawStd < (was ? YAW_LOST : YAW_OK);
+    this.s.best = this.sure ? 1 : was ? this.now() : Math.max(this.s.best || 0, this.now());
+  }
+  forget() { this.s = fresh(); this.sure = false; this.off = 0; this.solve(); this.onReset(); }
   /** The clock jumped: what is stored of the last second is no use. */
-  restart() { this.block = []; this.buf = []; this.gps = []; this.evalAt = -Infinity; this.still = false; this.shake = 0; }
+  restart() { this.block = []; this.buf = []; this.gps = []; this.evalAt = -Infinity; this.slowT = NaN; this.still = false; this.shake = 0; }
 
   feedImu(x: Imu) {
     const last = this.buf[this.buf.length - 1];
@@ -136,39 +156,36 @@ export class Mount {
     this.evalAt = x.t;
     if (dt > 1.3 || g.some((q) => !q.ok || q.v < MIN_V)) return;
     // the sensor's newest reading arrives with the GPS message, so it covers this window
-    let n = 0; const m: V3 = [0, 0, 0];
-    for (const q of this.buf) if (q.t >= a.t && q.t <= x.t) { n++; for (let i = 0; i < 3; i++) m[i] += q.a[i]; }
+    let n = 0; const m: V3 = [0, 0, 0], w: V3 = [0, 0, 0];
+    for (const q of this.buf) if (q.t >= a.t && q.t <= x.t) { n++; for (let i = 0; i < 3; i++) { m[i] += q.a[i]; w[i] += q.g[i] - this.bias[i]; } }
     if (n < 60 * dt) return;
-    const mid = g.reduce((b, q) => (Math.abs(q.t - (a.t + x.t) / 2) < Math.abs(b.t - (a.t + x.t) / 2) ? q : b));
-    const h0 = a.hdg * D2R, h1 = x.hdg * D2R, hc = mid.hdg * D2R;
-    const an = (x.v * Math.cos(h1) - a.v * Math.cos(h0)) / dt, ae = (x.v * Math.sin(h1) - a.v * Math.sin(h0)) / dt;
-    const gx = an * Math.cos(hc) + ae * Math.sin(hc), gy = an * Math.sin(hc) - ae * Math.cos(hc);      // forward, left
+    const gx = (x.v - a.v) / dt, gy = (g.reduce((b, q) => b + q.v, 0) / g.length) * (dot(this.lev[2], w) / n) * D2R;      // forward, left
     const f = mul(this.lev, [m[0] / n, m[1] / n, m[2] / n]);
-    const zg = Math.hypot(gx, gy), zi = Math.hypot(f[0], f[1]);
+    // A hill pulls on the sensor for as long as it lasts and GPS speed doesn't show it: only changes against the last while count.
+    // Both sides go through the same filter, so what is left still differs by nothing but the rotation.
+    const now = [gx, gy, f[0], f[1]], gap = x.t - this.slowT, k = 1 - Math.exp(-gap / SLOW_S);
+    this.slowT = x.t;
+    if (!(gap < 3)) { this.slow = now; return; }
+    const [px, py, qx, qy] = now.map((v, i) => v - this.slow[i]);
+    this.slow = this.slow.map((v, i) => v + k * (now[i] - v));
+    const zg = Math.hypot(px, py), zi = Math.hypot(qx, qy);
     if (zg < MIN_ACC || zi < MIN_ACC / 2) return;
-    // sums for a rotation fitted with an offset: a slope or a sensor offset must not turn the result
-    const add = [gx * f[0] + gy * f[1], gy * f[0] - gx * f[1], gx, gy, f[0], f[1], zg * zg, zi * zi, 1];
-    const y = this.s.y, old = y[8] > 6000 ? 0.5 : 1;
-    for (let i = 0; i < 9; i++) y[i] = y[i] * old + add[i];
+    const add = [px * qx + py * qy, py * qx - px * qy, zg * zg, zi * zi, 1];
+    const y = this.s.y, old = y[4] > 6000 ? 0.5 : 1;
+    for (let i = 0; i < 5; i++) y[i] = y[i] * old + add[i];
     this.s.pairs++;
     this.solve();
   }
 
   private solve() {
     this.lev = levelling(this.s.g);
-    const [cr, ci, gr, gi, ir, ii, gg, ii2, n] = this.s.y;
-    this.yawStd = NaN; this.R = this.lev;
-    if (n < 20) return;
-    const re = cr - (gr * ir + gi * ii) / n, im = ci - (gi * ir - gr * ii) / n;
-    const G = gg - (gr * gr + gi * gi) / n, I = ii2 - (ir * ir + ii * ii) / n;
-    if (!(G > 0 && I > 0)) return;
-    const rho = Math.min(0.999999, Math.hypot(re, im) / Math.sqrt(G * I));
-    if (!(rho > 0)) return;
-    this.yawStd = Math.sqrt((1 - rho * rho) / (2 * rho * rho * Math.max(1, n / (PER_S * CORR_S)))) / D2R;
-    this.R = mm(rotZ(Math.atan2(im, re)), this.lev);
+    const [re, im, G, I, n] = this.s.y, rho = n >= 20 && G > 0 && I > 0 ? Math.min(0.999999, Math.hypot(re, im) / Math.sqrt(G * I)) : 0;
+    this.yawStd = rho > 0 ? Math.sqrt((1 - rho * rho) / (2 * rho * rho * Math.max(1, n / (PER_S * CORR_S)))) / D2R : NaN;
+    this.R = rho > 0 ? mm(rotZ(Math.atan2(im, re)), this.lev) : this.lev;
+    this.judge();
   }
 }
 
 function valid(s: MountState) {
-  return Array.isArray(s.g) && s.g.length === 3 && Array.isArray(s.y) && s.y.length === 9 && [...s.g, ...s.y, s.n, s.pairs].every(Number.isFinite);
+  return Array.isArray(s.g) && s.g.length === 3 && Array.isArray(s.y) && (s.y.length === 5 || s.y.length === 9) && [...s.g, ...s.y, s.n, s.pairs].every(Number.isFinite);
 }

@@ -41,6 +41,23 @@ test('learns any mounting from a few minutes of town driving, and notices when t
   console.log(`   worst mounting error ${worst.toFixed(1)} deg, ready after at most ${slow.toFixed(0)} s`);
 });
 
+test('poor GPS headings and hills: still learns, the percentage never falls, and old sums are dropped', () => {
+  const rng = new Rng(8);
+  for (let k = 0; k < 6; k++) {
+    const R = mounting(rng.next() * 360, rng.next() * 80 - 40, rng.next() * 360), town = simTown(600, { seed: k + 20, hz: 10 });
+    const imu = simImu(town.v, town.h, 2000, 2600, { R, seed: k + 20, road: (t) => 4 * Math.sin((t - 2000) / 25 + k) });
+    let wander = 0;
+    const gps = town.samples.map((s) => { wander = 0.8 * wander + 12 * rng.gauss(); return { ...s, hdg: (s.hdg + wander + 360) % 360 }; });      // jumps about by 20 deg
+    const nav = new Nav(new Mount()); let prev = 0, at = NaN;
+    play(nav, gps, imu, 0.05, (s) => { const q = nav.mount.progress; assert.ok(q >= prev - 1e-9, `fell from ${prev} to ${q}`); prev = q; if (nav.ready && Number.isNaN(at)) at = s.t - 2000; });
+    assert.ok(nav.mount.ready && deg(R, nav.mount.R) < 5, `${k}: ${deg(R, nav.mount.R)} deg off, +-${nav.mount.yawStd}`);
+    assert.ok(at < 300, `took ${at} s`);
+    // what version 1 saved: the tilt stays, the rest is learned again
+    const s = nav.mount.state, old = new Mount({ g: s.g, n: s.n, y: [9, 9, 9, 9, 9, 9, 9, 9, 500], pairs: 500 });
+    assert.ok(old.levelled && !old.ready && old.progress <= 0.11);
+  }
+});
+
 test('runs: closer to the truth than GPS alone', () => {
   for (const hz of [18, 10]) {
     const eG: Record<string, number[]> = {}, eF: Record<string, number[]> = {}, lat: number[] = [];
