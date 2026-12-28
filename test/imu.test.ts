@@ -73,6 +73,25 @@ test('opened again while driving: goes on learning without a stop', () => {
   assert.ok(warm.bias.every((b, i) => Math.abs(b - saved.bias[i]) < 0.1));
 });
 
+test('steep streets: up is right, hills are not taken for a moved board, a moved board is noticed', () => {
+  const up = (a: M3, b: M3) => (Math.acos(Math.min(1, a[2].reduce((q, x, i) => q + x * b[2][i], 0))) * 180) / Math.PI;
+  let worst = 0;
+  for (let k = 0; k < 5; k++) {
+    const rng = new Rng(k + 40), R = mounting(rng.next() * 360, rng.next() * 80 - 40, rng.next() * 60), town = simTown(700, { seed: k + 40 });
+    const steep = Array.from({ length: 60 }, () => (rng.next() * 2 - 1) * 17), road = (t: number) => { const u = (t - 2000) / 22, i = Math.floor(u), f = Math.min(1, (u - i) * 4); return steep[i] * f + (steep[i - 1] ?? steep[i]) * (1 - f); };
+    const nav = new Nav(new Mount()); let resets = 0; nav.mount.onReset = () => resets++;
+    play(nav, town.samples, simImu(town.v, town.h, 2000, 2700, { R, seed: k, road }), 0.05);
+    assert.equal(resets, 0); assert.ok(nav.mount.ready); worst = Math.max(worst, up(R, nav.mount.R));
+    // version 3 kept no `up`: what it learned stays in use
+    const { up: _, ...v3 } = nav.mount.state; assert.ok(new Mount(v3).ready);
+    // turned by 15 degrees, then driven on
+    const moved = R.map((r, i) => r.map((_, j) => mounting(0, 15, 0)[i].reduce((q, x, l) => q + x * R[l][j], 0))) as M3;
+    simImu(town.v, town.h, 2701, 2900, { R: moved, seed: k }).forEach((x, i) => { if (i % 9 === 0) nav.mount.feedGps({ t: x.t, ok: true, v: town.v(x.t), hdg: 0, sacc: 0.1 }); nav.feedImu(x); });
+    assert.ok(resets > 0, `${k}: move noticed`);
+  }
+  console.log(`   up off by at most ${worst.toFixed(1)} deg`); assert.ok(worst < 1.6);
+});
+
 test('runs: closer to the truth than GPS alone', () => {
   for (const hz of [18, 10]) {
     const eG: Record<string, number[]> = {}, eF: Record<string, number[]> = {}, lat: number[] = [];
