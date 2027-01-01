@@ -84,7 +84,8 @@ const P987: Def[] = [
 // ---- BMW 3 Series F30, F31, F34 (Gran Turismo), petrol. From CSS Electronics' DBC "BMW 3 Series UDS extended addressing 2016", which is
 // converted from https://github.com/OBDb/BMW-3-Series (CC BY-SA 4.0). Left out: what the file calls unverified, and hybrid, diesel and 12-cylinder values.
 // Every CAN frame starts with the address of the computer it is for, written here behind the CAN address: 6F1 + 12 asks, 612 + F1 answers.
-// Not yet checked against answers of a real car.
+// Checked on 31 December 2026 with a parked 2016 328i GT: the answers make sense, except that 56D7 and 59D4 are refused. Left out after that: 586A,
+// called battery voltage, which gave over 500 V.
 const bm = (ecu: string, did: string, id: string, label: string, unit: string, digits: number, group: string, rate: Rate, at: number, n: number, k: number, o = 0, kind: '' | 's' | 'le' = ''): Def =>
   ({ id: 'f30.' + id, label, unit, digits, group, rate, tx: '6F1' + ecu, rx: `6${ecu}F1`, req: '22' + did, dec: (b) => {
     if (b.length < at + n) return NaN;
@@ -116,25 +117,24 @@ const BMW: Def[] = [
   bm(DME, '580F', 'iat', 'Intake air (DME)', '°C', 0, 'Temperatures', 'slow', 0, 1, 0.75, -48),
   bm(DME, '59D4', 'iatthr', 'Air before the throttle', '°C', 0, 'Temperatures', 'slow', 0, 2, 0.0234375, -273, 's'),
   bm(DME, '582F', 'cat', 'Catalyst', '°C', 0, 'Temperatures', 'slow', 0, 2, 0.1, -273.15),
-  bm(DME, '586A', 'volts', 'Battery (DME)', 'V', 1, 'Other', 'slow', 0, 2, 0.02, 0, 's'),
   bm(DME, '4A2E', 'revlimit', 'Rev limit', 'rpm', 0, 'Engine', 'slow', 0, 2, 1),
   bm(EGS, 'DA12', 'atf', 'Gearbox oil', '°C', 0, 'Temperatures', 'slow', 0, 2, 1, -48),
   bm(EGS, 'DA2A', 'turbine', 'Torque converter speed', 'rpm', 0, 'Gearbox', 'mid', 0, 2, 1, 0, 's'),
   bm(EGS, 'DA2A', 'output', 'Gearbox output speed', 'rpm', 0, 'Gearbox', 'mid', 2, 2, 1, 0, 's'),
-  bm(EGS, '442F', 'egstq', 'Engine torque (gearbox)', 'Nm', 0, 'Gearbox', 'mid', 0, 2, 1),
+  bm(EGS, '442F', 'egstq', 'Engine torque (gearbox)', 'Nm', 0, 'Gearbox', 'mid', 0, 2, 1, 0, 's'),
   ...(['fl', 'fr', 'rl', 'rr'] as const).map((w, i) => bm(DSC, 'DBE4', 'w' + w, `Wheel speed ${['front left', 'front right', 'rear left', 'rear right'][i]}`, 'm/s', 1, 'Chassis', 'fast', i * 2, 2, KMH, 0, 's')),
   bm(DSC, 'DBE5', 'brake', 'Brake pressure', 'bar', 1, 'Chassis', 'fast', 0, 2, 0.1, 0, 's'),
   bm(EPS, 'DB99', 'steertq', 'Steering torque', 'Nm', 1, 'Chassis', 'mid', 0, 2, 1 / 128, 0, 's'),
   ...(['front left', 'front right', 'rear left', 'rear right'] as const).flatMap((w, i) => [
     bm(DSC, 'DC' + (0x98 + i).toString(16).toUpperCase(), 'tp' + i, `Tyre pressure ${w}`, 'bar', 2, 'Tyres', 'slow', 5, 2, 0.001, 0, 'le'),
     bm(DSC, 'DC' + (0x98 + i).toString(16).toUpperCase(), 'tt' + i, `Tyre temperature ${w}`, '°C', 0, 'Tyres', 'slow', 7, 1, 1, 0, 's'),
-  ]),
+  ].map((d): Def => ({ ...d, dec: (b) => (b[7] === 127 ? NaN : d.dec(b)) }))),          // 127 °C and 6.3 bar: nothing heard from that wheel yet
 ];
 export interface Profile { id: string; name: string; note: string; defs: Def[] }
 export const PROFILES: Profile[] = [
   { id: '', name: 'Any car', note: 'Standard OBD2 values', defs: [] },
   { id: 'p987', name: 'Porsche 987', note: 'Boxster and Cayman 2005 to 2008: adds wheel speeds, steering, brake pressure, yaw, oil pressure, knock and more', defs: P987 },
-  { id: 'f30', name: 'BMW 3 Series F30, F31, F34', note: 'Petrol, 2012 to 2018. Needs the Apex firmware 1.1 on the OBD board. Boost, torque, brakes, oil, tyres; not tried in a car yet', defs: BMW },
+  { id: 'f30', name: 'BMW 3 Series F30, F31, F34', note: 'Petrol, 2012 to 2018. Needs the Apex firmware 1.1 on the OBD board. Boost, torque, brakes, oil, tyres', defs: BMW },
 ];
 
 /** A value the user typed in: numbers at a place in the answer, times scale plus offset. */
@@ -163,13 +163,13 @@ export function customProblem(c: Custom): string {
 }
 
 // ---- what a car has been found to have, kept with the car
-export interface CarObd { profile?: string; /** Mode 01 PIDs it supports, hex; unset until asked. */ pids?: string[]; vin?: string; /** Values to read; unset = the usual ones. */ chans?: string[]; custom?: Custom[]; /** The engine computer takes only one PID at a time. */ single?: boolean; /** Engine turns per metre driven, 1st gear first. */ gears?: number[] }
+export interface CarObd { profile?: string; /** Where standard questions go and the answers come from, for a car that ignores them when they are sent to the engine computer alone. */ std?: string; /** Mode 01 PIDs it supports, hex; unset until asked. */ pids?: string[]; vin?: string; /** Values to read; unset = the usual ones. */ chans?: string[]; custom?: Custom[]; /** The engine computer takes only one PID at a time. */ single?: boolean; /** Engine turns per metre driven, 1st gear first. */ gears?: number[] }
 
 export function defsFor(o: CarObd | undefined): Def[] {
   const std = o?.pids ? STD.filter((d) => o.pids!.includes(d.req.slice(2))) : STD;
   return [...std, ...(PROFILES.find((p) => p.id === o?.profile)?.defs ?? []), ...(o?.custom ?? []).map(customDef)];
 }
-const USUAL = ['rpm', 'throttle', 'pedal', 'map', 'ign', 'maf', 'load', 'lam1', 'lam1b', 'stft1', 'ltft1', 'coolant', 'oil', 'iat', 'baro', 'volts', 'fuel', 'rail', 'fuelrate', 'tqact', 'tqref'];
+const USUAL = ['rpm', 'carspeed', 'throttle', 'pedal', 'map', 'ign', 'maf', 'load', 'lam1', 'lam1b', 'stft1', 'ltft1', 'coolant', 'oil', 'iat', 'baro', 'volts', 'fuel', 'rail', 'fuelrate', 'tqact', 'tqref'];
 const USUAL987 = ['wfl', 'wfr', 'wrl', 'wrr', 'yaw', 'brake', 'steer', 'ign', 'oil', 'oilp', 'coolant', 'maf', 'cam1'].map((x) => 'p987.' + x);
 const USUALF30 = ['boost', 'boostset', 'torque', 'wfl', 'wfr', 'wrl', 'wrr', 'brake', 'ign1', 'oilp', 'oil', 'atf', 'tp0', 'tp1', 'tp2', 'tp3'].map((x) => 'f30.' + x);
 export function chosen(o: CarObd | undefined): Def[] {
@@ -179,13 +179,23 @@ export function chosen(o: CarObd | undefined): Def[] {
 
 // ---- the list the board polls
 export interface Poll { tx: string; rx: string; req: string; ms: number }
+/** Standard questions sent to everyone, as the car wants them; the rest of the app keeps calling the engine computer '0'. */
+export const broadcast = (bus: string) => (bus.endsWith('/29') ? '18DB33F1,18DAF110' : '7DF,7E8');
+export const toCar = (list: string, std?: string) => (std ? list.replace(/(^|;)0,0,/g, (_, a) => `${a}${std},`) : list);
+export const fromCar = (line: string, std?: string) => { const tx = std?.split(',')[0]; return tx ? line.replace(new RegExp(`^(O,\\d+),${tx},`), '$1,0,') : line; };
 /** The fewest requests that bring all these values. Until the car has said what it supports, only a few common ones. */
 export function plan(defs: Def[], o?: CarObd, hz = 0): Poll[] {
   const out: Poll[] = [], per = o?.single ? 1 : 6;
   const std = defs.filter((d) => d.req.startsWith('01') && d.tx === '0' && d.len);
   for (const rate of ['fast', 'mid', 'slow'] as const) {
     const p = std.filter((d) => d.rate === rate).map((d) => d.req.slice(2));
-    for (let i = 0; i < p.length; i += per) out.push({ tx: '0', rx: '0', req: '01' + p.slice(i, i + per).join(''), ms: PERIOD[rate] });
+    // asked of everyone, an answer must fit one CAN frame: 7 bytes
+    const size = (x: string) => 1 + byPid.get(parseInt(x, 16))!.len!;
+    for (let i = 0; i < p.length;) {
+      let n = 1, sum = 1 + size(p[i]);
+      while (n < per && i + n < p.length && (!o?.std || sum + size(p[i + n]) <= 7)) sum += size(p[i + n++]);
+      out.push({ tx: '0', rx: '0', req: '01' + p.slice(i, i + n).join(''), ms: PERIOD[rate] }); i += n;
+    }
   }
   for (const d of defs) {
     if (std.includes(d)) continue;

@@ -77,7 +77,7 @@ select both and drop them on `tools\burn-overlay.cmd` (needs ffmpeg: `winget ins
 - The GoPro control and live picture have not been tried with a real camera, a real camera board or an iPhone yet, only with stand-ins.
 - A HERO11 can't send its live picture while it records; the picture pauses then. Its Wi-Fi has to be on 2.4 GHz.
 - Wheel power is an estimate from speed, weight, slope and typical air drag. Set the car's weight.
-- The OBD board has only been tried with a simulated car so far, not in a real one. The BMW values are as the DBC file gives them, not yet compared with a car.
+- The OBD board and the BMW values have been tried in one car so far, a parked 2016 328i GT. The Porsche values come from a decode of the maker's tester. In a car that answers standard questions only when they go to every computer (BMW), fault code lists longer than two codes don't come through.
 - Phone GPS gives about one reading a second. Times from it are marked not valid.
 
 ## How times are worked out

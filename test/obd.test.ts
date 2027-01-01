@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { bytes, chosen, customDef, customProblem, decode, defsFor, dtcs, plan, pollText, positive, PROFILES, shown, STD, sum, supported, vinOf, type Custom } from '../src/core/obd.ts';
 import { CarData, chAt, parseCar } from '../src/core/cardata.ts';
 import { SimObd } from '../src/core/simcar.ts';
+import { broadcast, fromCar, toCar } from '../src/core/obd.ts';
 import { hostFor, statLines, MapacheLink, MAPACHE, MAPACHE_POLLS } from '../src/core/mapache.ts';
 
 const near = (a: number, b: number, tol: number, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what}: got ${a}, want ${b}`);
@@ -32,7 +33,7 @@ test('Porsche 987 values match what the PIWIS decode says', () => {
 
 test('a list asks for everything with few requests', () => {
   const d = chosen({ profile: 'p987', pids: ['0C', '0D', '11', '0B', '05', '0E', '10', '04'] }), p = plan(d);
-  assert.deepEqual(p.map((x) => x.req), ['010C110B0E10', '0104', '0105', '2104', '2105', '2106', '2127']);
+  assert.deepEqual(p.map((x) => x.req), ['010C110D0B0E10', '0104', '0105', '2104', '2105', '2106', '2127']);
   assert.equal(p[3].tx, '5F2'); assert.equal(p[3].ms, 0); assert.equal(p[5].ms, 250);
   assert.ok(plan(d, { single: true }).filter((x) => x.req.startsWith('01')).every((x) => x.req.length === 4));
   assert.ok(pollText(plan(defsFor({ profile: 'p987' }))).length < 1100);
@@ -135,4 +136,22 @@ test('the chosen polling rate caps the quick values only', () => {
   assert.deepEqual(ms(0), ms()); assert.equal(Math.min(...ms()), 0);
   assert.equal(Math.min(...ms(10)), 100); assert.equal(Math.max(...ms(10)), 2000); assert.ok(ms(2).every((x) => x >= 500));
   assert.deepEqual(plan(d, undefined, 5).map((x) => x.req), plan(d).map((x) => x.req));
+});
+
+test('a car that answers standard questions only when asked of everyone (BMW)', () => {
+  const o = { profile: 'f30', std: broadcast('500/11'), pids: ['0C', '0D', '11', '04', '05', '0F', '0B', '42'] }, defs = chosen(o), polls = plan(defs, o, 10), text = toCar(pollText(polls), o.std);
+  assert.ok(!/(^|;)0,0,/.test(text) && text.includes('7DF,7E8,010C')); assert.ok(text.includes('6F112,612F1,'));
+  for (const p of polls.filter((x) => x.tx === '0')) assert.ok(1 + p.req.slice(2).match(/../g)!.reduce((a, x) => a + 1 + STD.find((d) => d.req === '01' + x)!.len!, 0) <= 7, p.req);
+  assert.deepEqual(new Set(polls.filter((x) => x.tx === '0').flatMap((x) => x.req.slice(2).match(/../g)!)), new Set(o.pids));
+  const b = new SimObd(), d = new CarData(); b.shy = true; d.setDefs(defs, polls); b.command(`P${sum(text)};${text}`);
+  for (let t = 0; t < 5; t += 0.05) for (const l of b.tick(t, 10, 0)) if (l[0] === 'O') d.line(fromCar(l, o.std), (us) => us / 1e6);
+  for (const id of ['rpm', 'carspeed', 'throttle', 'load', 'coolant', 'iat', 'map']) assert.ok(Number.isFinite(d.get(id)), id);
+  assert.equal(fromCar('O,1,6F112,224205,62', o.std), 'O,1,6F112,224205,62'); assert.equal(toCar('0,0,010C,0'), '0,0,010C,0'); assert.equal(broadcast('500/29'), '18DB33F1,18DAF110');
+});
+
+test('BMW answers of a real car, parked', () => {
+  const v = (id: string, hex: string) => { const d = PROFILES.find((p) => p.id === 'f30')!.defs.find((x) => x.id === 'f30.' + id)!; return decode(d.req, bytes(hex)!, [d])[0]?.v; };
+  near(v('boost', '624205324D'), 100.6, 0.1); near(v('oil', '62440803AC'), 94, 0.1); near(v('oilp', '62586F0CDF'), 3.295, 1e-3); assert.equal(v('egstq', '62442FFFF3'), -13);
+  near(v('tp0', '62DC9824F9143B00FC0816150921020200000000000000FFFF6B0308FFFF0000'), 2.3, 1e-3); assert.equal(v('tt0', '62DC9824F9143B00FC0816150921020200000000000000FFFF6B0308FFFF0000'), 22);
+  for (const id of ['tp0', 'tt0']) assert.ok(!Number.isFinite(v(id, '62DC9824F9143B009C187F150921020200000000030000FFFF6B03FFFFFF0000') ?? NaN), id);
 });

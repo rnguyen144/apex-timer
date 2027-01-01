@@ -49,6 +49,8 @@ export class SimCar {
 /** The OBD board itself: keeps the list, asks one question after the other, reports once a second. */
 export class SimObd {
   readonly car = new SimCar();
+  /** Like a BMW: the engine computer ignores standard questions that go to it alone. */
+  shy = false;
   private polls: (Poll & { due: number })[] = [];
   private cfg = ''; private asks: string[] = []; private next = 0; private stat = 0; private n = 0;
   constructor(text = '0,0,010C0D11,0;0,0,01050F,2000') { this.load(text); }
@@ -70,7 +72,7 @@ export class SimObd {
       if (q) [tx, , req] = q.split(',');
       else { const p = this.polls.filter((x) => x.due <= at).sort((x, y) => x.due - y.due)[0]; if (!p) continue; p.due = at + Math.max(0.001, p.ms / 1000); tx = p.tx; req = p.req; }
       this.n++;
-      out.push(`O,${us(at)},${tx},${req},${this.car.answer(tx, req)}`);
+      out.push(`O,${us(at)},${tx},${req},${this.shy && (tx === '0' || tx === '7E0') ? '' : this.car.answer(tx, req)}`);
     }
     if (t - this.stat >= 1) { out.push(`# car fw=sim state=ok bus=500/11 rate=${Math.round(this.n / (t - this.stat))} cfg=${this.cfg} err=0`); this.stat = t; this.n = 0; }
     return out;

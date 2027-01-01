@@ -1,7 +1,7 @@
 // The live side of the app: GPS source -> drag detector / lap timer -> saved recordings.
 // It runs whatever screen is open; screens read it several times a second.
 import * as Speech from 'expo-speech';
-import { bytes, chosen, defsFor, dtcs, plan, pollText, sum, supported, vinOf, own, type CarObd, type Def } from './core/obd';
+import { broadcast, bytes, chosen, fromCar, toCar, defsFor, dtcs, plan, pollText, sum, supported, vinOf, own, type CarObd, type Def } from './core/obd';
 import { CarData, parseCar } from './core/cardata';
 import { MAPACHE, MAPACHE_POLLS } from './core/mapache';
 import { AutoFilm, CamLink } from './core/camera';
@@ -265,20 +265,23 @@ class Engine {
 
   // ---- car: the board asks, the app says what
   private setCar() {
-    const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single, db.settings.poll]);
+    const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single, o?.std, db.settings.poll]);
     if (key === this.carKey) return;
     this.carKey = key;
     if (this.fixedCar) { this.car.setDefs(MAPACHE, MAPACHE_POLLS); return; }
     const defs = chosen(o), hz = db.settings.poll, polls = plan(defs, o, hz);
     this.car.setDefs(defs, polls);
     // before the car has said what it supports, ask only for what practically every car has
-    this.carText = pollText(o?.pids ? polls : plan(defs.filter((d) => ['rpm', 'throttle', 'coolant', 'iat'].includes(d.id) || d.tx !== '0'), o, hz));
+    this.std = o?.std ?? '';
+    this.carText = toCar(pollText(o?.pids ? polls : plan(defs.filter((d) => ['rpm', 'throttle', 'coolant', 'iat'].includes(d.id) || d.tx !== '0'), o, hz)), this.std);
     this.carSent = 0;
   }
   private carTime = (us: number) => (this.fixedCar || this.source?.kind.startsWith('demo') ? us / 1e6 : this.clock.ok ? this.clock.at(us, this.nav.latency) : NaN);
+  /** Where standard questions go when the engine computer doesn't take them itself. */
+  private std = '';
   private onCar(l: string) {
     if (l.startsWith('# cam')) { this.cam.line(l); return; }
-    if (l[0] === 'O') { this.car.line(l, this.carTime); return; }
+    if (l[0] === 'O') { this.car.line(fromCar(l, this.std), this.carTime); return; }
     if (!l.includes(' fw=')) return;
     parseCar(l, this.car.status);
     if (this.fixedCar) return;
@@ -299,7 +302,7 @@ class Engine {
       const end = (b: number[] | null) => { clearTimeout(t); if (this.car.onAnswer === on) this.car.onAnswer = null; done(b); }, t = setTimeout(() => end(null), ms);
       const on = (x: string, q: string, b: number[] | null) => { if (x === tx && q === req) end(b); };
       this.car.onAnswer = on;
-      s.send(`XQ${tx},${rx},${req}\n`);
+      s.send(`XQ${toCar(`${tx},${rx},`, this.std)}${req}\n`);
     });
   }
   /** Find out what this car can tell. */
@@ -312,16 +315,18 @@ class Engine {
     try {
       const pids: string[] = [];
       for (const p of ['00', '20', '40', '60']) {
-        const b = (await this.ask('0', '0', '01' + p)) ?? (await this.ask('0', '0', '01' + p));
+        let b = (await this.ask('0', '0', '01' + p)) ?? (await this.ask('0', '0', '01' + p));
+        // some cars (BMW) only answer what is asked of everyone
+        if (!b && p === '00' && !this.std) { this.std = broadcast(this.car.status.bus); b = (await this.ask('0', '0', '0100')) ?? (await this.ask('0', '0', '0100')); if (!b) this.std = ''; }
         if (!b) { if (p === '00') return 'The car didn\'t say what it supports. Try again.'; break; }
         pids.push(...supported(b));
         if (!pids.includes((parseInt(p, 16) + 32).toString(16).toUpperCase())) break;
       }
       const two = pids.filter((p) => ['0C', '0D', '11', '05'].includes(p)).slice(0, 2), b = two.length === 2 ? await this.ask('0', '0', '01' + two.join('')) : null;
       const both = !!b && b[0] === 0x41 && b.length > 5 && b[1] === parseInt(two[0], 16) && b.slice(3).includes(parseInt(two[1], 16));
-      const v = await this.ask('0', '0', '0902'), vin = v ? vinOf(v) : '';
+      const v = this.std ? null : await this.ask('0', '0', '0902'), vin = v ? vinOf(v) : '';
       const c = db.cars.find((x) => x.id === id);
-      if (c) db.saveCar({ ...c, obd: { ...c.obd, pids, single: !both, ...(vin ? { vin } : {}) } });
+      if (c) db.saveCar({ ...c, obd: { ...c.obd, pids, single: !both, ...(this.std ? { std: this.std } : {}), ...(vin ? { vin } : {}) } });
       return '';
     } finally { this.scanning = false; }
   }
