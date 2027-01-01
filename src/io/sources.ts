@@ -1,11 +1,12 @@
 // Where GPS samples come from: the board (WebSocket), the phone's own GPS, or a simulated drive.
 import * as Location from 'expo-location';
+import * as Network from 'expo-network';
 import type { Sample } from '../core/types';
 import { GpsParser, LineSplitter, newStatus, parseImu, parseStatus, type Status } from '../core/stream';
 import { simDrag, simLaps, toLine } from '../core/sim';
 import type { V3 } from '../core/mount';
 import { SimObd } from '../core/simcar';
-import { MapacheLink } from '../core/mapache';
+import { hostFor, MapacheLink, statLines } from '../core/mapache';
 import { log } from './log';
 import { BOARD_URL, OLD_BOARD_URL } from './address';
 
@@ -47,10 +48,10 @@ export class BoardSource implements Source {
     try { ws = new WebSocket(at); } catch { this.state = 'closed'; this.error = 'That address is not valid'; return; }
     this.ws = ws;
     let ended = false;
-    const end = (why: string) => {
+    const end = (why: string, more = '') => {
       if (ended) return;
       ended = true;
-      log.add('board', `${why} (${at}, was ${this.state})`);
+      log.add('board', `${why} (${at}, was ${this.state})${more ? ` ${more}` : ''}`);
       clearTimeout(slow); clearInterval(quiet);
       try { ws.close(); } catch {}
       if (this.stopped) return;
@@ -74,7 +75,7 @@ export class BoardSource implements Source {
         else { const s = this.parser.parse(l); if (s) this.onSample(s, this.parser.us); }
       });
     };
-    ws.onerror = () => end('Could not connect. Is the phone on the board\'s Wi-Fi?');
+    ws.onerror = (e: any) => end('Could not connect. Is the phone on the board\'s Wi-Fi?', String(e?.message ?? '').slice(0, 160));
     ws.onclose = () => end('Disconnected');
   }
   send(cmd: string) { log.add('>', `${this.state === 'open' ? '' : 'not sent: '}${cmd.slice(0, 200)}`); if (this.state === 'open') this.ws.send(cmd); }
@@ -106,21 +107,74 @@ export class PhoneSource implements Source {
   stop() { this.stopped = true; this.sub?.remove(); }
 }
 
-/** The OBD board on its older firmware: engine data from its own Wi-Fi, speed and place from the phone. */
+/** The OBD board on its older firmware: engine data from its own Wi-Fi, speed and place from the phone.
+ *  Takes the stream when there is one, else asks the board's status page several times a second. */
 export class MapacheSource implements Source {
   kind = 'mapache' as const; name = 'Mapache OBD board and phone GPS'; status = newStatus();
-  private phone: PhoneSource; private board: BoardSource;
-  constructor(onSample: OnSample, onCar: OnCar) {
-    const link = new MapacheLink(), none = () => {};
+  private phone: PhoneSource; private board!: BoardSource; private host = ''; private stopped = false;
+  private pageAt = 0; private why = ''; private looked = 0;
+  constructor(onSample: OnSample, private onCar: OnCar) {
     this.phone = new PhoneSource(onSample);
-    this.board = new BoardSource(OLD_BOARD_URL, none, none, none, none);
-    this.board.wants = (l) => 'OS#'.includes(l[0]);         // not its motion sensors: hundreds of lines a second
-    this.board.onLine = (l) => { const x = link.feed(l, Date.now()); if (x) onCar(x); };
+    this.use('192.168.4.1');
+    void this.pages();
   }
-  get state(): Source['state'] { return this.board.state; }
-  get error() { return this.board.error || this.phone.error; }
+  private use(host: string) {
+    this.board?.stop(); this.host = host;
+    const link = new MapacheLink(), none = () => {};
+    this.board = new BoardSource(`ws://${host}:81/`, none, none, none, none);
+    this.board.wants = (l) => 'OS#'.includes(l[0]);         // not its motion sensors: hundreds of lines a second
+    this.board.onLine = (l) => { const x = link.feed(l, Date.now()); if (x) this.onCar(x); };
+  }
+  private async pages() {
+    let link = new MapacheLink(), logged = 0;
+    while (!this.stopped) {
+      if (this.board.state === 'open') { await wait(1000); continue; }
+      const r = await grab(`http://${this.host}/stats`, 3000), now = Date.now(), lines = r.text === undefined ? null : statLines(r.text, now);
+      if (this.stopped) return;
+      if (lines && (this.board.state as string) !== 'open') {
+        if (now - this.pageAt > 5000) { link = new MapacheLink(); log.add('net', `reading http://${this.host}/stats`); }
+        this.pageAt = now;
+        if (now - logged > 1000) { logged = now; log.add('<', r.text!.slice(0, 600)); }
+        for (const l of lines) { const x = link.feed(l, now); if (x) this.onCar(x); }
+      } else if (!lines && now - this.looked > 15000) { await this.look(r); this.looked = Date.now(); }
+      await wait(lines ? 200 : 1500);
+    }
+  }
+  /** Not reached: find out why, for the screen and the log. */
+  private async look(stats: Grab) {
+    const ip = await Network.getIpAddressAsync().catch((e) => String(e?.message ?? e)), net = await Network.getNetworkStateAsync().catch(() => null);
+    const page = await grab(`http://${this.host}/`, 3000), ports: string[] = [];
+    for (const p of [81, 5006]) ports.push(`${p}: ${await knock(`ws://${this.host}:${p}/`, 3000)}`);
+    if (this.stopped) return;
+    const say = (g: Grab) => `${g.ms} ms ${g.error ?? `${g.code} ${g.text?.slice(0, 160)}`}`;
+    log.add('net', `phone ${ip} ${net?.type ?? ''} host ${this.host} | /stats ${say(stats)} | / ${say(page)} | ${ports.join(' | ')}`);
+    const host = hostFor(ip), near = net?.type === Network.NetworkStateType.WIFI ? host : '';
+    this.why = near === this.host ? 'The phone is on the board\'s Wi-Fi, but the board doesn\'t answer. Unplug it, plug it in again and rejoin.'
+      : near ? `The phone has the address ${ip}, so the board may be at ${near}. Trying that.`
+      : 'The phone has no address on the board\'s Wi-Fi. Join "Mapache" again, and turn off any VPN.';
+    if (near && near !== this.host) this.use(near); else if (!near && this.host !== '192.168.4.1') this.use('192.168.4.1');
+  }
+  get state(): Source['state'] { return Date.now() - this.pageAt < 4000 ? 'open' : this.board.state; }
+  get error() { return this.why || this.board.error || this.phone.error; }
   send() {}
-  stop() { this.phone.stop(); this.board.stop(); }
+  stop() { this.stopped = true; this.phone.stop(); this.board.stop(); }
+}
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+interface Grab { ms: number; code?: number; text?: string; error?: string }
+async function grab(url: string, ms: number): Promise<Grab> {
+  const c = new AbortController(), t0 = Date.now(), t = setTimeout(() => c.abort(), ms);
+  try { const r = await fetch(url, { signal: c.signal, cache: 'no-store' }), text = await r.text(); return { ms: Date.now() - t0, code: r.status, text }; }
+  catch (e: any) { return { ms: Date.now() - t0, error: String(e?.message ?? e).slice(0, 160) }; }
+  finally { clearTimeout(t); }
+}
+/** What happens at a port: refused at once, silence, or something that listens. */
+function knock(url: string, ms: number): Promise<string> {
+  return new Promise((done) => {
+    const t0 = Date.now(); let ws: WebSocket | null = null;
+    const end = (s: string) => { clearTimeout(t); done(`${Date.now() - t0} ms ${s}`); try { ws?.close(); } catch {} }, t = setTimeout(() => end('silence'), ms);
+    try { ws = new WebSocket(url); } catch (e: any) { end(String(e?.message ?? e)); return; }
+    ws.onopen = () => end('open'); ws.onerror = (e: any) => end(String(e?.message ?? 'error').slice(0, 120)); ws.onclose = (e: any) => end(`closed ${e?.code ?? ''} ${e?.reason ?? ''}`);
+  });
 }
 
 /** Simulated drives, sent through the same text format as the board. */

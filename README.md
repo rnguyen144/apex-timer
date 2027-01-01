@@ -33,7 +33,7 @@ After a change, run `publish.cmd`. On another PC, log in once first: `npx eas-cl
 
 An OBD board that still has the older XIAO-C6-OBD2 firmware (network **Mapache**, password `mapache123`) works on its own: join its network,
 then **Setup > Board and GPS > Old OBD board (Mapache)**. It gives rpm, speed, throttle, load, coolant, intake air and manifold pressure;
-place and speed come from the phone. The maker's own values, other requests and fault codes need the Apex firmware.
+place and speed come from the phone. Firmware from before December 19, which has no WebSocket, is read through its status page (`/stats`). The maker's own values, other requests and fault codes need the Apex firmware.
 
 The XIAO-C6-GPS-IMU firmware in Wi-Fi host mode works too (network Mapache, same address), without slope from
 vertical speed.

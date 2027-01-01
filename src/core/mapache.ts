@@ -15,6 +15,21 @@ export const MAPACHE_POLLS: Poll[] = MAPACHE.map((d) => ({ tx: '0', rx: '0', req
 const BUS: Record<string, string> = { 6: '500/11', 7: '500/29', 8: '250/11', 9: '250/29' };
 const WRAP = 2 ** 32;
 
+/** Names of the values in the board's status page. */
+const NAME: Record<string, string> = { rpm: '0C', speed_kmh: '0D', throttle_pct: '11', load_pct: '04', coolant_C: '05', intake_C: '0F', map_kPa: '0B' };
+/** The status page's data (http://192.168.4.1/stats), as lines like those of the stream; null when it is something else.
+ *  Firmware from before 19 December 2026 has no stream a phone can open, but it has this. */
+export function statLines(text: string, now: number): string[] | null {
+  let s: any;
+  try { s = JSON.parse(text); } catch { return null; }
+  if (!Array.isArray(s?.obd)) return null;
+  const have = s.obd.filter((x: any) => x?.h && NAME[x.n] && Number.isFinite(x.v)), rate = Number(s.obdps ?? have.length) || 0, us = Math.round(now * 1000);
+  // it keeps showing the last values when the car has gone quiet
+  return [...(rate > 0 ? have.map((x: any) => `O,${us},${NAME[x.n]},${x.n},${x.v}`) : []), `S,${Number(s.up) || 0},${s.proto ?? '-'},${rate},0,0,0,0,0,0,${us}`];
+}
+/** The address a board would have that gave the phone this one: the first of its block. */
+export function hostFor(ip: string): string { const m = /^(\d+\.\d+\.\d+)\.(\d+)$/.exec(ip); return m && !/^(0|127|169\.254)\./.test(ip) && m[2] !== '1' ? m[1] + '.1' : ''; }
+
 export class MapacheLink {
   private raw = NaN; private turns = 0; private off = Infinity; private at = 0;
   /** Board clock to phone clock, us. The smallest gap seen is the one with the least delay; it may creep up, as two clocks drift apart. */

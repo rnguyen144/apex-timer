@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { bytes, chosen, customDef, customProblem, decode, defsFor, dtcs, plan, pollText, positive, PROFILES, shown, STD, sum, supported, vinOf, type Custom } from '../src/core/obd.ts';
 import { CarData, chAt, parseCar } from '../src/core/cardata.ts';
 import { SimObd } from '../src/core/simcar.ts';
-import { MapacheLink, MAPACHE, MAPACHE_POLLS } from '../src/core/mapache.ts';
+import { hostFor, statLines, MapacheLink, MAPACHE, MAPACHE_POLLS } from '../src/core/mapache.ts';
 
 const near = (a: number, b: number, tol: number, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what}: got ${a}, want ${b}`);
 const val = (req: string, hex: string, id: string, defs = STD) => decode(req, bytes(hex.replace(/ /g, ''))!, defs).find((x) => x.def.id === id)?.v ?? NaN;
@@ -117,4 +117,15 @@ test('the old Mapache firmware: its seven values, its clock, and nothing else', 
   near(t(6000000, T0 + 1300), 1, 1e-3); near(t(7000000, T0 + 2000), 2, 1e-3);
   const j = new MapacheLink(), q = (us: number, now: number) => Number(j.feed(`O,${us},0D,speed_kmh,1.00`, now).split(',')[1]) / 1e6 - T0 / 1000;
   near(q(4294000000, T0), 0, 1e-3); near(q(1032704, T0 + 2000), 2, 1e-3); near(q(900000000, T0 + 900967), 900.967, 0.06); near(q(200000, T0 + 950000), 950, 1e-3);
+});
+
+test('the older Mapache firmware without a stream: its status page', () => {
+  const d = new CarData(), k = new MapacheLink(), T0 = 1798761600000; d.setDefs(MAPACHE, MAPACHE_POLLS);
+  const page = (ps: number) => `{"up":93,"proto":"6","obdps":${ps},"tcp":false,"ovf":0,"obd":[{"n":"rpm","h":true,"v":812.25},{"n":"speed_kmh","h":true,"v":0.00},{"n":"coolant_C","h":true,"v":91.00},{"n":"map_kPa","h":false,"v":0.00}],"nodes":[]}`;
+  const feed = (t: string, now: number) => { const l = statLines(t, now)!; for (const x of l.map((y) => k.feed(y, now))) if (x.startsWith('#')) parseCar(x, d.status); else if (x) assert.ok(d.line(x, (us) => us / 1e6)); return l.length; };
+  assert.equal(feed(page(41), T0), 4); near(d.get('rpm'), 812.25, 1e-9); near(d.get('coolant'), 91, 1e-9); assert.ok(Number.isNaN(d.get('map'))); assert.ok(d.on && d.status.rate === 41);
+  feed(page(41), T0 + 250); near(d.tail('rpm', 9).t[1] - d.tail('rpm', 9).t[0], 0.25, 1e-3);
+  assert.equal(feed(page(0), T0 + 500), 1, 'old values of a sleeping car are not passed on'); assert.equal(d.status.state, 'search');
+  for (const x of ['', '<html>', '{}', 'null', '[]']) assert.equal(statLines(x, T0), null, x);
+  assert.equal(hostFor('192.168.4.2'), '192.168.4.1'); assert.equal(hostFor('10.0.0.7'), '10.0.0.1'); for (const x of ['169.254.3.4', '0.0.0.0', '127.0.0.1', '192.168.4.1', 'oops']) assert.equal(hostFor(x), '', x);
 });
