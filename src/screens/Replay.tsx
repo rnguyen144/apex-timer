@@ -3,25 +3,15 @@ import { PanResponder, Text, useWindowDimensions, View } from 'react-native';
 import { cumDist, gForces, interp, sampleAt } from '../core/trace';
 import { compareLaps } from '../core/laps';
 import { lapTime, signed } from '../core/units';
-import { chAt } from '../core/cardata';
-import { shown } from '../core/obd';
-import { gearOf } from '../core/channels';
 import type { LatLon, Rec, Sample } from '../core/types';
 import { Btn, C, num, Page, Row, Seg, T, useBump } from '../ui/kit';
 import { MapView } from '../ui/MapView';
 import { carOf, S, SU } from '../ui/parts';
-import { db } from '../io/db';
+import { PlayCharts } from '../ui/DataView';
 import { View3D } from '../ui/View3D';
 
 /** One car in a replay; t0..t1 is the part to play. All cars start together. */
-export interface ReplayItem { label: string; color: string; samples: Sample[]; t0: number; t1: number; /** for the engine data */ rec?: Rec }
-const CAR = ['rpm', 'p987.rpm', 'throttle', 'p987.brake', 'f30.brake', 'boost', 'coolant'];
-/** Engine data of a recording at a moment, as one line. */
-export function carText(r: Rec | undefined, t: number): string {
-  const c = r?.ch; if (!c) return '';
-  const rpm = chAt(c.rpm ?? c['p987.rpm'] ?? { t: [], v: [] }, t, 1), gears = carOf(r).gears, v = sampleAt(r.samples, t)?.v ?? NaN, g = gears ? gearOf(rpm, v, gears) : 0;
-  return [g ? `Gear ${g}` : '', ...CAR.filter((id) => c[id] && !(id === 'p987.rpm' && c.rpm)).map((id) => { const s = shown(c[id].unit, c[id].digits, db.settings.units), x = chAt(c[id], t); return Number.isFinite(x) ? `${id.endsWith('rpm') ? '' : c[id].label + ' '}${(x * s.k + s.o).toFixed(s.digits)} ${s.unit}` : ''; })].filter(Boolean).slice(0, 5).join('   ');
-}
+export interface ReplayItem { label: string; color: string; samples: Sample[]; t0: number; t1: number; /** for the car's signals */ rec?: Rec }
 
 export function Scrub({ value, max, onChange }: { value: number; max: number; onChange: (v: number) => void }) {
   const [w, setW] = useState(1), live = useRef({ w, max, onChange }); live.current = { w, max, onChange };
@@ -48,6 +38,7 @@ export function ReplayScreen({ items, byPlace }: { items: ReplayItem[]; byPlace?
   const prep = useMemo(() => items.map((it) => { const s = it.samples.filter((x) => x.t >= it.t0 - 0.2 && x.t <= it.t1 + 0.2), d = cumDist(s), ts = s.map((x) => x.t), g = gForces(s); return { s, d, ts, g }; }), [items]);
   const traces = useMemo(() => items.map((it, i) => ({ pts: prep[i].s.map((s) => [s.lat, s.lon] as LatLon), color: it.color, width: items.length > 1 ? 3 : 4, v: items.length > 1 ? undefined : prep[i].s.map((s) => s.v) })), [prep]);
   const t3 = useMemo(() => items.map((it, i) => ({ s: prep[i].s, color: it.color })), [prep]);
+  const lanes = useMemo(() => items.map((it, i) => ({ label: it.label, color: it.color, samples: prep[i].s, ch: it.rec?.ch, ...(it.rec ? carOf(it.rec) : { weightKg: 1500 }), t0: it.t0 })), [prep]);
   const now = items.map((it, i) => sampleAt(prep[i].s, Math.min(it.t0 + c.t, it.t1)) ?? prep[i].s[0]);
   const cmp = useMemo(() => (byPlace ? items.slice(1).map((it) => compareLaps({ s: items[0].samples, t0: items[0].t0, t1: items[0].t1 }, { s: it.samples, t0: it.t0, t1: it.t1 })) : []), [items]);
   // gap: how long ago the first car was where this one is now
@@ -78,14 +69,15 @@ export function ReplayScreen({ items, byPlace }: { items: ReplayItem[]; byPlace?
       {items.map((it, i) => {
         const g = prep[i].g, at = it.t0 + c.t, gp = gap(i);
         return (
-          <View key={i} style={{ marginTop: 12 }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <View key={i} style={{ marginTop: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <View style={{ width: 14, height: 14, borderRadius: 4, backgroundColor: it.color }} />
             <Text style={[T.body, { flex: 1 }]} numberOfLines={1}>{it.label}{i && Number.isFinite(gp) ? `  ${signed(gp)} s` : ''}</Text>
             <Text style={[T.dim, { width: 130, textAlign: 'right' }]}>{interp(prep[i].ts, g.lon, at).toFixed(2)} g  {Math.abs(interp(prep[i].ts, g.lat, at)).toFixed(2)} g side</Text>
             <Text style={[num, { fontSize: 24, width: 92, textAlign: 'right' }]}>{S(now[i].v, 0)}<Text style={T.dim}> {SU()}</Text></Text>
-          </View>{it.rec?.ch ? <Text style={[T.dim, { marginLeft: 24, fontVariant: ['tabular-nums'] }]}>{carText(it.rec, Math.min(at, it.t1))}</Text> : null}</View>
+          </View>
         );
       })}
+      <PlayCharts lanes={lanes} t={c.t} len={len} onSeek={(t) => { c.t = t; bump(); }} onOpen={() => { c.play = false; bump(); }} />
     </Page>
   );
 }

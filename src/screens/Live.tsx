@@ -7,7 +7,7 @@ import { alarm } from '../core/live';
 import { shown, type Def } from '../core/obd';
 import { Btn, C, Card, Item, num, Page, Row, SERIES, T, useLow, useNav, useTick } from '../ui/kit';
 import { Chart } from '../ui/Chart';
-import { PickChannels } from '../ui/DataView';
+import { PickChannels, PickOne } from '../ui/DataView';
 import { S, SU, useDb } from '../ui/parts';
 import { BMW_MUTE, CarDataScreen, OLD_ONLY, openFaults } from './CarData';
 import { CameraScreen } from './Video';
@@ -23,7 +23,7 @@ export function LiveScreen() {
   if (!e.source) return <Welcome />;
   const defs = e.liveDefs, dash = e.dash.map((id) => defs.find((d) => d.id === id)).filter((d) => !!d), rpm = e.rpm, gear = e.value('gear'), f = defs.find((d) => d.id === focus) ?? defs[0];
   const hist = e.tail(f.id, 30), s = sh(f), end = hist.t[hist.t.length - 1] ?? 0, live = e.fresh;
-  const edit = () => nav.push('Gauges', <PickChannels title="Gauges, in this order" all={defs.map((d) => ({ ...d, t: [], v: [] }))} get={() => e.dash} set={(x) => db.set({ dash: x })} reset={() => db.set({ dash: [] })} note={e.fixedCar ? OLD_ONLY : undefined} />);
+  const edit = () => nav.push('Gauges', <PickChannels title="Gauges, in this order" all={defs.map((d) => ({ ...d, t: [], v: [], car: !!d.req }))} get={() => e.dash} set={(x) => db.set({ dash: x })} reset={() => db.set({ dash: [] })} note={e.fixedCar ? OLD_ONLY : undefined} />);
   const rest = e.car.list.filter((d) => !e.dash.includes(d.id) && Number.isFinite(e.value(d.id)));
   return (
     <Page>
@@ -57,7 +57,8 @@ export function LiveScreen() {
         {e.car.on && !e.fixedCar ? <Btn small title="Fault codes" onPress={() => openFaults(nav)} /> : null}
       </Row>
       <Card>
-        <Chart title={`${f.label}, last 30 s`} lines={[{ label: f.label, color: SERIES[0], x: hist.t.map((t) => t - end), y: hist.v.map((v) => v * s.k + s.o) }]} unit={s.unit} digits={s.digits} xUnit="s" height={150} win={[-30, 0]} />
+        <Chart title={`${f.label}, last 30 s`} lines={[{ label: f.label, color: SERIES[0], x: hist.t.map((t) => t - end), y: hist.v.map((v) => v * s.k + s.o) }]} unit={s.unit} digits={s.digits} xUnit="s" height={150} win={[-30, 0]}
+          right={<Btn small title="Choose signal" onPress={() => nav.push('Signal', <PickOne all={defs.map((d) => ({ ...d, t: [], v: [], car: !!d.req }))} value={f.id} onPick={setFocus} />)} />} />
       </Card>
       {rest.length ? <Card title="Also from the car" right={<Btn small title="Add all" onPress={() => db.set({ dash: [...e.dash, ...rest.map((d) => d.id)] })} />}>
         {rest.map((d) => <Item key={d.id} title={d.label} right={`${showValue(d, e.value(d.id))} ${sh(d).unit}`} onPress={() => setFocus(d.id)} />)}

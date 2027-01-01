@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { channelsOf, dynoPulls, findGears, gearOf, range } from '../src/core/channels.ts';
+import { chosenOf, channelsOf, dynoPulls, findGears, gearOf, range } from '../src/core/channels.ts';
+import { pageOf } from '../src/core/plot.ts';
 import { CarData, type Channels } from '../src/core/cardata.ts';
 import { chosen, plan, pollText, sum } from '../src/core/obd.ts';
 import { SimObd } from '../src/core/simcar.ts';
@@ -53,4 +54,18 @@ test('range of a part', () => {
   const c = { t: [0, 1, 2, 3], v: [0, 10, NaN, 4] };
   assert.deepEqual(range(c, 0, 1), { min: 0, max: 10, mean: 5 });
   near(range(c, 0.5, 1)!.min, 5, 1e-9); assert.equal(range({ t: [], v: [] }, 0, 1), null); assert.equal(range(c, 10, 11), null);
+});
+
+test('charts to begin with: always something from the car when there is anything', () => {
+  const c = (id: string, car?: boolean) => ({ id, label: id, unit: '', digits: 0, group: '', t: [0], v: [0], car }), gps = ['speed', 'glon', 'glat', 'power', 'alt'].map((x) => c(x));
+  assert.deepEqual(chosenOf('replay', [...gps, c('rpm', true), c('throttle', true), c('x', true)]), ['speed', 'rpm', 'throttle']);
+  assert.deepEqual(chosenOf('replay', [...gps, c('a', true), c('b', true), c('c', true), c('d', true)]), ['speed', 'glon', 'glat', 'power', 'a', 'b', 'c']);
+  assert.deepEqual(chosenOf('replay', gps), ['speed', 'glon', 'glat', 'power']);
+  assert.deepEqual(chosenOf('replay', [...gps, c('a', true)], ['a', 'gone']), ['a']);
+});
+
+test('replay charts turn over like pages', () => {
+  assert.deepEqual(pageOf(7, 40, 0), [0, 40]); assert.deepEqual(pageOf(7, 10, 15), [0, 10]);
+  assert.deepEqual(pageOf(14.9, 40, 15), [0, 15]); assert.deepEqual(pageOf(15, 40, 15), [15, 30]);
+  assert.deepEqual(pageOf(40, 40, 15), [30, 45]); assert.deepEqual(pageOf(30, 30, 15), [15, 30]);
 });

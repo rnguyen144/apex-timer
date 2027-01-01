@@ -2,11 +2,10 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { PanResponder, Text, View } from 'react-native';
 import Svg, { Path, Rect, Text as SvgText } from 'react-native-svg';
-import { channelsOf, dynoPulls, range, type Ch } from '../core/channels';
+import { channelsOf, chosenOf, dynoPulls, range, type Ch, type ViewKind } from '../core/channels';
 import { chAt, type Channels } from '../core/cardata';
 import { shown } from '../core/obd';
-import { VIEWS } from '../core/live';
-import { clampWin, linePath, nice, tickText } from '../core/plot';
+import { clampWin, linePath, nice, pageOf, tickText } from '../core/plot';
 import { cumDist, interp, sampleAt } from '../core/trace';
 import { MILE } from '../core/units';
 import type { Gate, LatLon, Sample } from '../core/types';
@@ -16,10 +15,18 @@ import { Btn, C, Card, Empty, Field, Item, num, Page, Row, Seg, SERIES, T, useNa
 import { MapView, speedColor } from './MapView';
 import { Chip, TableRow, useDb } from './parts';
 
-export type ViewKind = 'drag' | 'lap' | 'drive';
-const defaults = (kind: ViewKind, all: Ch[]) => { const v = VIEWS[kind].filter((id) => all.some((c) => c.id === id)); return v.length >= 3 ? v : ['speed', 'glon', 'glat', 'power'].filter((id) => all.some((c) => c.id === id)); };
-/** Channels to chart: the user's choice for this kind of recording, as far as this one has them. */
-export const chosenOf = (kind: ViewKind, all: Ch[]) => { const v = (db.settings.views[kind] ?? []).filter((id) => all.some((c) => c.id === id)); return v.length ? v : defaults(kind, all); };
+/** The chosen channels for this kind of view, and the button that changes them. */
+function useChosen(kind: ViewKind, all: Ch[], onOpen?: () => void) {
+  useDb();
+  const nav = useNav(), get = () => chosenOf(kind, all, db.settings.views[kind]), n = all.filter((c) => c.car).length;
+  const open = () => { onOpen?.(); nav.push('Signals', <PickChannels title="Shown, from top to bottom" all={all} get={get} set={(list) => db.set({ views: { ...db.settings.views, [kind]: list } })} reset={() => { const v = { ...db.settings.views }; delete v[kind]; db.set({ views: v }); }} />); };
+  const ids = get();
+  return { ids, open, button: (
+    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 }}>
+      <Btn small kind="main" title="Choose signals" onPress={open} />
+      <Text style={[T.dim, { flex: 1 }]}>{ids.length} of {all.length} shown. {n ? `${n} are from the car.` : 'This recording has no data from the car.'}</Text>
+    </View>) };
+}
 
 export function DataView({ kind, samples, ch, weightKg, gears, zero, gates, mapKey, map = true }: {
   kind: ViewKind; samples: Sample[]; ch?: Channels; weightKg: number; gears?: number[]; /** GPS time that counts as 0 */ zero?: number; gates?: { g: Gate; color: string }[]; mapKey: string; map?: boolean;
@@ -28,7 +35,7 @@ export function DataView({ kind, samples, ch, weightKg, gears, zero, gates, mapK
   const nav = useNav(), st = db.settings, u = st.units, t0 = zero ?? samples[0].t;
   const [tab, setTab] = useState<'charts' | 'xy' | 'dyno' | 'numbers'>('charts'), [win, setW] = useState<[number, number] | null>(null), [cur, setCur] = useState<number | null>(null);
   const all = useMemo(() => channelsOf(samples, ch, { weightKg, gears }), [samples, ch, weightKg, gears]);
-  const ids = chosenOf(kind, all);
+  const { ids, button } = useChosen(kind, all);
   // x axis: seconds, or miles / km (feet / metres on short runs)
   const ts = useMemo(() => samples.map((s) => s.t), [samples]), dist = useMemo(() => cumDist(samples), [samples]), d0 = useMemo(() => interp(ts, dist, t0), [ts, dist, t0]);
   const byD = st.axis === 'd', long = dist[dist.length - 1] > 3000, dk = u === 'imperial' ? (long ? MILE : 0.3048) : long ? 1000 : 1, xUnit = !byD ? 's' : u === 'imperial' ? (long ? 'mi' : 'ft') : long ? 'km' : 'm';
@@ -44,8 +51,6 @@ export function DataView({ kind, samples, ch, weightKg, gears, zero, gates, mapK
   }, [samples, by]);
   const pts = track.traces[0].pts, at = cur === null ? null : sampleAt(samples, toT(cur));
   const zoomed = useMemo(() => { if (!win) return pts; const a = toT(win[0]), b = toT(win[1]), p = pts.filter((_, i) => ts[i] >= a && ts[i] <= b); return p.length > 2 ? p : pts; }, [win?.[0], win?.[1], byD, pts]);
-  const set = (list: string[]) => db.set({ views: { ...st.views, [kind]: list } });
-  const pick = () => nav.push('Channels', <PickChannels title="Charts, from top to bottom" all={all} get={() => chosenOf(kind, all)} set={set} reset={() => { const v = { ...db.settings.views }; delete v[kind]; db.set({ views: v }); }} />);
   return (
     <View>
       {map ? <>
@@ -59,8 +64,8 @@ export function DataView({ kind, samples, ch, weightKg, gears, zero, gates, mapK
       <Card>
         <Row style={{ marginBottom: 10, justifyContent: 'space-between' }}>
           <Seg items={[['charts', 'Charts'], ['xy', 'X-Y'], ...(rpmOf(ch) ? [['dyno', 'Dyno'] as ['dyno', string]] : []), ['numbers', 'Numbers']]} value={tab} onChange={setTab} />
-          {tab === 'charts' || tab === 'numbers' ? <Btn small title="Channels" onPress={pick} /> : null}
         </Row>
+        {tab === 'charts' || tab === 'numbers' ? button : null}
         {tab !== 'dyno' ? <>
           <Strip line={over} full={full} w={w} onWin={setWin} cursor={cur} />
           <Row style={{ justifyContent: 'space-between' }}>
@@ -112,19 +117,40 @@ export interface Lane { label: string; color: string; samples: Sample[]; ch?: Ch
 /** The same channels of several laps or runs on top of each other. Speed is left to the caller's own chart. */
 export function CompareChannels({ kind, lanes, xUnit, cursor, onCursor, win, onWin }: { kind: ViewKind; lanes: Lane[]; xUnit: string; cursor: number | null; onCursor: (x: number) => void; win?: [number, number]; onWin?: (w: [number, number]) => void }) {
   useDb();
-  const nav = useNav(), u = db.settings.units;
+  const u = db.settings.units;
   const each = useMemo(() => lanes.map((l) => channelsOf(l.samples, l.ch, l)), [lanes]);
   const all = useMemo(() => { const seen = new Map<string, Ch>(); for (const c of each.flat()) if (!seen.has(c.id)) seen.set(c.id, c); return [...seen.values()]; }, [each]);
-  const ids = chosenOf(kind, all).filter((id) => id !== 'speed');
+  const { ids: picked, button } = useChosen(kind, all), ids = picked.filter((id) => id !== 'speed');
   const charts = useMemo(() => ids.map((id) => {
     const c = all.find((x) => x.id === id)!, s = shown(c.unit, c.digits, u);
     return { id, c, s, lines: lanes.flatMap((l, i) => { const h = each[i].find((x) => x.id === id); if (!h) return []; const x: number[] = [], y: number[] = []; h.t.forEach((t, k) => { const at = l.x(t); if (Number.isFinite(at) && !(at < x[x.length - 1])) { x.push(at); y.push(h.v[k] * s.k + s.o); } }); return x.length ? [{ label: l.label, color: l.color, x, y }] : []; }) };
   }), [all, each, ids.join(), u]);
-  const pick = () => nav.push('Channels', <PickChannels title="Charts, from top to bottom" all={all} get={() => chosenOf(kind, all)} set={(list) => db.set({ views: { ...db.settings.views, [kind]: list } })} reset={() => { const v = { ...db.settings.views }; delete v[kind]; db.set({ views: v }); }} />);
   return <>
+    {button}
     {charts.map(({ id, c, s, lines }) => <Chart key={id} title={c.label} lines={lines} unit={s.unit} digits={s.digits} xUnit={xUnit} height={130} cursor={cursor} onCursor={onCursor} win={win} onWin={onWin} />)}
-    <Btn small style={{ alignSelf: 'flex-start' }} title="Channels" onPress={pick} />
   </>;
+}
+/** One recording in a replay or video; t0 is where its clock starts. */
+export interface PlayLane { label: string; color: string; samples: Sample[]; ch?: Channels; weightKg: number; gears?: number[]; t0: number }
+/** Charts that follow a replay. t: seconds since the start, of len. Drag along one to go there. */
+export function PlayCharts({ lanes, t, len, onSeek, onOpen }: { /** keep the same array between drawings */ lanes: PlayLane[]; t: number; len: number; onSeek: (t: number) => void; onOpen?: () => void }) {
+  const u = db.settings.units, [span, setSpan] = useState(0);
+  const each = useMemo(() => lanes.map((l) => channelsOf(l.samples, l.ch, l)), [lanes]);
+  const all = useMemo(() => { const seen = new Map<string, Ch>(); for (const c of each.flat()) if (!seen.has(c.id)) seen.set(c.id, c); return [...seen.values()]; }, [each]);
+  const { ids, button } = useChosen('replay', all, onOpen);
+  const charts = useMemo(() => ids.map((id) => {
+    const c = all.find((x) => x.id === id)!, s = shown(c.unit, c.digits, u);
+    return { id, c, s, lines: lanes.flatMap((l, i) => { const h = each[i].find((x) => x.id === id); return h ? [{ label: l.label, color: l.color, x: h.t.map((q) => q - l.t0), y: h.v.map((v) => v * s.k + s.o) }] : []; }) };
+  }), [all, each, ids.join(), u]);
+  const spans = ([[60, '1 min'], [15, '15 s']] as [number, string][]).filter(([x]) => x < len), seek = (x: number) => onSeek(Math.max(0, Math.min(len, x)));
+  const win = pageOf(t, len, spans.some(([x]) => x === span) ? span : 0);
+  return (
+    <Card style={{ marginTop: 12 }}>
+      {button}
+      {spans.length ? <View style={{ marginBottom: 10 }}><Seg items={[[0, 'Everything'], ...spans]} value={span} onChange={setSpan} /></View> : null}
+      {charts.map(({ id, c, s, lines }, i) => <Chart key={id} title={c.label} lines={lines} unit={s.unit} digits={s.digits} xUnit="s" height={i === charts.length - 1 ? 110 : 90} noX={i < charts.length - 1} win={win} cursor={t} onCursor={seek} dragOnly />)}
+    </Card>
+  );
 }
 /** Buttons that zoom a shared window around the cursor. */
 export function ZoomRow({ full, win, onWin, cursor }: { full: [number, number]; win: [number, number] | null; onWin: (w: [number, number] | null) => void; cursor: number | null }) {
@@ -137,7 +163,7 @@ export function ZoomRow({ full, win, onWin, cursor }: { full: [number, number]; 
 }
 const middle = (c: number | null, w: [number, number]) => (c !== null && c > w[0] && c < w[1] ? c : (w[0] + w[1]) / 2);
 
-const AXES: Record<ViewKind, { x: string; y: string }> = { drag: { x: 'rpm', y: 'power' }, lap: { x: 'glat', y: 'glon' }, drive: { x: 'speed', y: 'rpm' } };
+const AXES: Record<ViewKind, { x: string; y: string }> = { drag: { x: 'rpm', y: 'power' }, lap: { x: 'glat', y: 'glon' }, drive: { x: 'speed', y: 'rpm' }, replay: { x: 'speed', y: 'rpm' } };
 function Scatter({ kind, all, a, b, ts }: { kind: ViewKind; all: Ch[]; a: number; b: number; ts: number[] }) {
   const nav = useNav(), u = db.settings.units, [, bump] = useState(0), [px, setPx] = useState(0), H = 280, l = 44, bt = 30;
   const axes = AXES[kind], get = (id: string) => all.find((c) => c.id === id), X = get(axes.x) ?? get('speed') ?? all[0], Y = get(axes.y) ?? all[1] ?? all[0], sx = shown(X.unit, X.digits, u), sy = shown(Y.unit, Y.digits, u);
@@ -180,7 +206,7 @@ function Dyno({ samples, ch, weightKg, gears }: { samples: Sample[]; ch?: Channe
   </>;
 }
 
-function groups(all: Ch[]) { const g = new Map<string, Ch[]>(); for (const c of all) g.set(c.group, [...(g.get(c.group) ?? []), c]); return [...g]; }
+function groups(all: Ch[]) { const g = new Map<string, Ch[]>(); for (const c of all) g.set(c.group, [...(g.get(c.group) ?? []), c]); const rank = (l: Ch[]) => (l.some((c) => c.car) ? 1 : l[0].group === 'Motion' ? 0 : 2); return [...g].sort((a, b) => rank(a[1]) - rank(b[1])); }
 /** Choose several channels, in the order tapped. */
 export function PickChannels({ title, all, get, set, reset, note }: { note?: string; title: string; all: Ch[]; get: () => string[]; set: (ids: string[]) => void; reset?: () => void }) {
   useDb();
@@ -188,13 +214,13 @@ export function PickChannels({ title, all, get, set, reset, note }: { note?: str
   const flip = (id: string) => { const n = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]; if (n.length) set(n); };
   return (
     <Page>
+      {note ? <Text style={[T.dim, { marginBottom: 12 }]}>{note}</Text> : null}
+      <Field label="Find" value={q} onChange={setQ} placeholder="rpm, temperature, slip ..." />
+      {groups(find).map(([g, list]) => <Card key={g} title={g} right={list.every((c) => sel.includes(c.id)) ? (sel.length > list.length ? <Btn small title="Remove all" onPress={() => set(sel.filter((id) => !list.some((c) => c.id === id)))} /> : null) : <Btn small title="Add all" onPress={() => set([...sel, ...list.map((c) => c.id).filter((id) => !sel.includes(id))])} />}><Row>{list.map((c) => <Chip key={c.id} text={c.label} on={sel.includes(c.id)} onPress={() => flip(c.id)} />)}</Row></Card>)}
+      {!find.length ? <Empty text="Nothing by that name." /> : null}
       <Card title={title} right={reset ? <Btn small title="Back to normal" onPress={reset} /> : null}>
         {sel.map((id, i) => <Item key={id} title={nm(id)} mark={C.accent} right={<Row><Btn small title="Up" disabled={!i} onPress={() => { const n = [...sel]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; set(n); }} /><Btn small title="Remove" disabled={sel.length < 2} onPress={() => flip(id)} /></Row>} />)}
       </Card>
-      {note ? <Text style={[T.dim, { marginBottom: 12 }]}>{note}</Text> : null}
-      <Field label="Find" value={q} onChange={setQ} placeholder="rpm, temperature, slip ..." />
-      {groups(find).map(([g, list]) => <Card key={g} title={g} right={list.every((c) => sel.includes(c.id)) ? null : <Btn small title="Add all" onPress={() => set([...sel, ...list.map((c) => c.id).filter((id) => !sel.includes(id))])} />}><Row>{list.map((c) => <Chip key={c.id} text={c.label} on={sel.includes(c.id)} onPress={() => flip(c.id)} />)}</Row></Card>)}
-      {!find.length ? <Empty text="Nothing by that name." /> : null}
     </Page>
   );
 }

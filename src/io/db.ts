@@ -33,8 +33,8 @@ export interface Settings {
   log: boolean; logImu: boolean; pc: { base: string; key: string; id: string; name: string } | null;
   /** Log every drive by itself. */
   autoLog: boolean;
-  /** Channels on the live screen, and those charted for a run, a lap session and a drive. */
-  dash: string[]; views: Partial<Record<'drag' | 'lap' | 'drive', string[]>>; axis: 't' | 'd'; colorBy: string;
+  /** Channels on the live screen, and those charted for a run, a lap session, a drive and while replaying. */
+  dash: string[]; views: Partial<Record<'drag' | 'lap' | 'drive' | 'replay', string[]>>; axis: 't' | 'd'; colorBy: string;
 }
 const DEFAULTS: Settings = {
   units: 'imperial', rollout: true, voice: true, url: BOARD_URL, driver: '', carId: 'car1',

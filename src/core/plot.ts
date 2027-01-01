@@ -12,6 +12,12 @@ export function clampWin(full: [number, number], a: number, b: number): [number,
   const x = Math.max(full[0], Math.min(full[1] - s, (a + b) / 2 - s / 2));
   return [x, x + s];
 }
+/** The stretch of `span` seconds that time t is in, out of len: the picture stands still and turns over like a page. span 0 = everything. */
+export function pageOf(t: number, len: number, span: number): [number, number] {
+  if (!(span > 0) || span >= len) return [0, Math.max(len, 1e-3)];
+  const a = Math.max(0, Math.min(Math.floor(t / span), Math.ceil(len / span - 1e-9) - 1)) * span;
+  return [a, a + span];
+}
 /** First index with x[i] >= v. */
 export function lower(x: readonly number[], v: number): number {
   let lo = 0, hi = x.length;

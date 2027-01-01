@@ -14,8 +14,9 @@ import { prepareAccel } from '../core/drag';
 import { gForces, sampleAt } from '../core/trace';
 import { lapTime, signed, speedUnit } from '../core/units';
 import type { Clip, Rec, Sample } from '../core/types';
-import { attempt, Btn, C, Card, confirm, Empty, Item, num, Page, Row, say, Seg, T, useNav, useTick } from '../ui/kit';
-import { recLine, S, useDb, when } from '../ui/parts';
+import { attempt, Btn, C, Card, confirm, Empty, Item, num, Page, Row, say, Seg, SERIES, T, useNav, useTick } from '../ui/kit';
+import { carOf, recLine, S, useDb, when } from '../ui/parts';
+import { PlayCharts } from '../ui/DataView';
 import { Scrub } from './Replay';
 
 const shadow = { textShadowColor: '#000', textShadowRadius: 5, textShadowOffset: { width: 0, height: 1 } } as const;
@@ -123,6 +124,7 @@ function Player({ r, clip }: { r: Rec; clip: Clip }) {
   // some files don't say how long they are
   const dur = Number.isFinite(player.duration) && player.duration > 0 ? player.duration : clip.dur || Math.max(0, r.samples[r.samples.length - 1].t - r.samples[0].t), x = player.currentTime || 0;
   const toT = (v: number) => clip.startWall + off + v - r.wallOff, t = toT(x), t0 = r.samples[0].t, t1 = r.samples[r.samples.length - 1].t;
+  const lanes = useMemo(() => [{ label: r.carName, color: SERIES[0], samples: r.samples, ch: r.ch, ...carOf(r), t0: r.samples[0].t }], [r]);
   const mark = r.kind === 'drag' ? Math.min(...r.results.map((z) => z.tStart), t1) : r.laps[0]?.t0 ?? t0;
   const seek = (v: number) => { player.currentTime = Math.max(0, Math.min(dur, v)); };
   const nudge = (d: number) => setOff((o) => Math.round((o + d) * 1000) / 1000);
@@ -140,6 +142,7 @@ function Player({ r, clip }: { r: Rec; clip: Clip }) {
         <Seg items={[[0.25, '¼×'], [0.5, '½×'], [1, '1×']]} value={rate} onChange={(v) => { setRate(v); player.playbackRate = v; }} />
         <Btn small title="Go to start" onPress={() => seek(mark - 2 - toT(0))} />
       </Row>
+      <PlayCharts lanes={lanes} t={Math.max(0, Math.min(t1 - t0, t - t0))} len={t1 - t0} onSeek={(v) => seek(v + t0 - toT(0))} onOpen={() => player.pause()} />
       <Card title="Line the numbers up with the picture" style={{ marginTop: 12 }}>
         {clip.auto ? <Text style={{ color: C.good, marginBottom: 10 }}>Lined up by the camera's own {clip.auto === 'gps' ? 'GPS' : 'motion sensor'}. Only change it if it looks off.</Text> : null}
         <Text style={[T.dim, { marginBottom: 10 }]}>Pause at the moment {r.kind === 'drag' ? (r.brake ? 'the brakes go on' : 'the car starts to move') : 'the car crosses the line to start lap 1'}, then tap the first button. Fine-tune with the others.</Text>

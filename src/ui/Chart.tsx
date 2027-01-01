@@ -9,9 +9,9 @@ import { C, num, T } from './kit';
 export interface Line2 { label: string; color: string; x: number[]; y: number[] }
 const L = 42, R = 8, TOP = 8, B = 20;
 
-export function Chart({ title, lines, height = 170, unit = '', xUnit = '', cursor, onCursor, zero, digits = 1, win, onWin, noX, right }: {
+export function Chart({ title, lines, height = 170, unit = '', xUnit = '', cursor, onCursor, zero, digits = 1, win, onWin, noX, right, dragOnly }: {
   title: string; lines: Line2[]; height?: number; unit?: string; xUnit?: string; cursor?: number | null; onCursor?: (x: number) => void; zero?: boolean; digits?: number;
-  /** Shown part of the x axis; two fingers change it. */ win?: [number, number]; onWin?: (w: [number, number]) => void; noX?: boolean; right?: React.ReactNode;
+  /** Shown part of the x axis; two fingers change it. */ win?: [number, number]; onWin?: (w: [number, number]) => void; noX?: boolean; right?: React.ReactNode; /** A touch alone doesn't move the cursor, only a drag sideways. */ dragOnly?: boolean;
 }) {
   const [w, setW] = useState(0), b = noX ? 6 : B, id = useMemo(() => 'c' + Math.random().toString(36).slice(2), []);
   const view = useMemo(() => {
@@ -32,10 +32,10 @@ export function Chart({ title, lines, height = 170, unit = '', xUnit = '', curso
     return { x0, x1, pw, X, Y, paths, gx, gy, xs, ys, low, high };
   }, [lines, w, height, zero, win?.[0], win?.[1], b]);
 
-  const live = useRef({ view, onCursor, onWin }); live.current = { view, onCursor, onWin };
+  const live = useRef({ view, onCursor, onWin, dragOnly }); live.current = { view, onCursor, onWin, dragOnly };
   const pinch = useRef<{ d: number; c: number; w: [number, number] } | null>(null);
   const pan = useRef(PanResponder.create({
-    onStartShouldSetPanResponder: () => !!live.current.onCursor,
+    onStartShouldSetPanResponder: () => !!live.current.onCursor && !live.current.dragOnly,
     onMoveShouldSetPanResponder: (e, g) => !!live.current.onCursor && (e.nativeEvent.touches.length > 1 || Math.abs(g.dx) > Math.abs(g.dy)),
     onPanResponderTerminationRequest: () => !pinch.current,
     onPanResponderGrant: (e) => { pinch.current = null; move(e.nativeEvent.locationX); },
@@ -56,6 +56,15 @@ export function Chart({ title, lines, height = 170, unit = '', xUnit = '', curso
   };
   const has = cursor !== null && cursor !== undefined && !!view, cx = has ? Math.max(view.x0, Math.min(view.x1, cursor)) : null;
   const at = (l: Line2) => { const v = cx === null || !l.x.length || cx < l.x[0] - 1e-6 || cx > l.x[l.x.length - 1] + 1e-6 ? NaN : interp(l.x, l.y, cx); return Number.isFinite(v) ? v.toFixed(digits) : '--'; };
+  // drawn once: a moving cursor is a line on top of it
+  const plot = useMemo(() => (w > 0 && view ? (
+    <Svg width={w} height={height} pointerEvents="none">
+      <Defs><ClipPath id={id}><Rect x={L} y={0} width={view.pw} height={height} /></ClipPath></Defs>
+      {view.gy.map((v) => <React.Fragment key={'y' + v}><Line x1={L} x2={w - R} y1={view.Y(v)} y2={view.Y(v)} stroke={Math.abs(v) < 1e-9 ? C.dim : C.line} strokeWidth={0.7} /><SvgText x={L - 5} y={view.Y(v) + 4} fontSize={11} fill={C.dim} textAnchor="end">{tickText(v, view.ys)}</SvgText></React.Fragment>)}
+      {noX ? null : view.gx.map((v) => <SvgText key={'x' + v} x={view.X(v)} y={height - 5} fontSize={11} fill={C.dim} textAnchor="middle">{tickText(v, view.xs)}</SvgText>)}
+      <G clipPath={`url(#${id})`}>{view.paths.map((d, i) => <Path key={i} d={d || 'M0 0'} stroke={lines[i].color} strokeWidth={2} fill="none" strokeLinejoin="round" />)}</G>
+    </Svg>
+  ) : null), [view]);
   return (
     <View style={{ marginBottom: noX ? 4 : 12 }}>
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', columnGap: 12, marginBottom: 2, alignItems: 'baseline' }}>
@@ -65,15 +74,9 @@ export function Chart({ title, lines, height = 170, unit = '', xUnit = '', curso
         {right ? <View style={{ flex: 1, alignItems: 'flex-end' }}>{right}</View> : null}
       </View>
       <View accessibilityLabel={`Chart: ${title}`} style={{ height }} onLayout={(e) => setW(e.nativeEvent.layout.width)} {...pan.panHandlers}>
-        {w > 0 && view ? (
-          <Svg width={w} height={height} pointerEvents="none">
-            <Defs><ClipPath id={id}><Rect x={L} y={0} width={view.pw} height={height} /></ClipPath></Defs>
-            {view.gy.map((v) => <React.Fragment key={'y' + v}><Line x1={L} x2={w - R} y1={view.Y(v)} y2={view.Y(v)} stroke={Math.abs(v) < 1e-9 ? C.dim : C.line} strokeWidth={0.7} /><SvgText x={L - 5} y={view.Y(v) + 4} fontSize={11} fill={C.dim} textAnchor="end">{tickText(v, view.ys)}</SvgText></React.Fragment>)}
-            {noX ? null : view.gx.map((v) => <SvgText key={'x' + v} x={view.X(v)} y={height - 5} fontSize={11} fill={C.dim} textAnchor="middle">{tickText(v, view.xs)}</SvgText>)}
-            <G clipPath={`url(#${id})`}>{view.paths.map((d, i) => <Path key={i} d={d || 'M0 0'} stroke={lines[i].color} strokeWidth={2} fill="none" strokeLinejoin="round" />)}</G>
-            {cx !== null ? <Line x1={view.X(cx)} x2={view.X(cx)} y1={TOP} y2={height - b} stroke={C.text} strokeWidth={1} /> : null}
-          </Svg>
-        ) : w > 0 ? <Text style={[T.dim, { textAlign: 'center', marginTop: height / 2 - 10 }]}>No data</Text> : null}
+        {plot}
+        {plot && cx !== null ? <View pointerEvents="none" style={{ position: 'absolute', left: view!.X(cx) - 0.5, top: TOP, width: 1, height: height - b - TOP, backgroundColor: C.text }} /> : null}
+        {!plot && w > 0 ? <Text style={[T.dim, { textAlign: 'center', marginTop: height / 2 - 10 }]}>No data</Text> : null}
       </View>
     </View>
   );

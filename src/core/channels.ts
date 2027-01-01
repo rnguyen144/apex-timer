@@ -1,12 +1,13 @@
 // Everything that can be plotted for a recording: from GPS and motion sensor, from the car, and worked out from both.
 import type { Rec, Sample } from './types.ts';
 import { own } from './obd.ts';
+import { VIEWS } from './live.ts';
 import { chAt, type Channel, type Channels } from './cardata.ts';
 import { cumDist, gForces, seek } from './trace.ts';
 import { angDiff } from './geo.ts';
 import { G } from './units.ts';
 
-export interface Ch extends Channel { id: string; group: string }
+export interface Ch extends Channel { id: string; group: string; /** Read from the car itself. */ car?: boolean }
 export interface CarInfo { weightKg: number; gears?: number[] }
 
 const AIR = 1.2, CDA = 0.68, ROLL = 0.013;       // air density, drag area (m2) and rolling resistance of an ordinary car
@@ -69,7 +70,7 @@ export function findGears(rpm: { t: readonly number[]; v: readonly number[] }, s
 /** All channels of a recording, or of a part of it (samples of one lap, say). */
 export function channelsOf(s: readonly Sample[], ch: Channels | undefined, car: CarInfo): Ch[] {
   const t = s.map((x) => x.t), g = gForces(s), out: Ch[] = [];
-  const add = (id: string, label: string, unit: string, digits: number, group: string, v: number[], tt = t) => { if (v.some(Number.isFinite)) out.push({ id, label, unit, digits, group, t: tt, v }); };
+  const add = (id: string, label: string, unit: string, digits: number, group: string, v: number[], tt = t, car?: boolean) => { if (v.some(Number.isFinite)) out.push({ id, label, unit, digits, group, t: tt, v, ...(car ? { car } : {}) }); };
   const on = (c: Channel | undefined) => (c ? t.map((x) => chAt(c, x, 0.6)) : null), v = s.map((x) => x.v), pw = wheelPower(s, g.lon, car.weightKg);
   add('speed', 'Speed', 'm/s', 1, 'Motion', v);
   add('glon', 'Acceleration', 'g', 2, 'Motion', g.lon);
@@ -84,7 +85,7 @@ export function channelsOf(s: readonly Sample[], ch: Channels | undefined, car: 
   add('slope', 'Road slope', '%', 1, 'Road', vd.map((x, i) => (s[i].v > 5 ? (-x / s[i].v) * 100 : NaN)));
   for (const [id, c] of Object.entries(ch ?? {})) {
     let i = 0, j = c.t.length; while (i < j && c.t[i] < t[0] - 1) i++; while (j > i && c.t[j - 1] > t[t.length - 1] + 1) j--;
-    add(id, c.label, c.unit, c.digits, c.group ?? 'Car', c.v.slice(i, j), c.t.slice(i, j));
+    add(id, c.label, c.unit, c.digits, c.group ?? 'Car', c.v.slice(i, j), c.t.slice(i, j), true);
   }
   const pick = (...ids: string[]) => ids.map((i) => ch?.[i]).find(Boolean), rpm = on(pick('rpm', 'p987.rpm'));
   if (rpm) {
@@ -110,6 +111,16 @@ export function channelsOf(s: readonly Sample[], ch: Channels | undefined, car: 
   }
   add('hacc', 'GPS position error', 'm', 1, 'GPS', s.map((x) => x.hacc)); add('sacc', 'GPS speed error', 'm/s', 2, 'GPS', s.map((x) => x.sacc)); add('sats', 'Satellites', '', 0, 'GPS', s.map((x) => x.sats));
   return out;
+}
+
+export type ViewKind = keyof typeof VIEWS;
+/** Channels to chart. The user's choice for this kind of view, as far as this recording has them; else the usual ones,
+ *  and when none of those is from the car, the first few that are: a car with only its own signals shows something too. */
+export function chosenOf(kind: ViewKind, all: readonly Ch[], mine: readonly string[] = []): string[] {
+  const has = (ids: readonly string[]) => ids.filter((id) => all.some((c) => c.id === id)), v = has(mine);
+  if (v.length) return v;
+  const usual = has(VIEWS[kind]), out = usual.length >= 3 ? usual : [...new Set([...has(['speed', 'glon', 'glat', 'power']), ...usual])];
+  return all.some((c) => c.car && out.includes(c.id)) ? out : [...out, ...all.filter((c) => c.car).slice(0, 3).map((c) => c.id)];
 }
 
 export interface Range { min: number; max: number; mean: number }

@@ -11,7 +11,7 @@ export const WORKED: Def[] = [d('gear', 'Gear', '', 0, 'Worked out'), d('boost',
 /** Gauges to begin with, best first; those the car doesn't have are left out. */
 export const DASH = ['throttle', 'boost', 'map', 'p987.brake', 'f30.brake', 'glon', 'glat', 'power', 'oil', 'p987.oil', 'p987.oilp', 'f30.oil', 'f30.oilp', 'f30.atf', 'coolant', 'iat', 'afr', 'ign', 'volts', 'alt', 'sats'];
 /** Charts to begin with. */
-export const VIEWS = { drag: ['speed', 'glon', 'rpm', 'throttle', 'power'], lap: ['speed', 'glat', 'throttle', 'p987.brake', 'f30.brake', 'rpm'], drive: ['speed', 'rpm', 'throttle', 'coolant', 'alt'] };
+export const VIEWS = { drag: ['speed', 'glon', 'rpm', 'throttle', 'power'], lap: ['speed', 'glat', 'throttle', 'p987.brake', 'f30.brake', 'rpm'], drive: ['speed', 'rpm', 'throttle', 'coolant', 'alt'], replay: ['speed', 'rpm', 'throttle', 'boost', 'p987.brake', 'f30.brake'] };
 
 /** Outside these a value turns red and is spoken once. In the unit of the value; `rpm`: only above this engine speed. */
 export const ALARMS: Record<string, { lo?: number; hi?: number; rpm?: number; say: string }> = {
