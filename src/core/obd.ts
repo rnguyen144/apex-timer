@@ -80,10 +80,61 @@ const P987: Def[] = [
   px('dme', '2127', 'oilp', 'Oil pressure', 'kPa', 0, 'Engine', 'mid', (b) => b[5] * 4 - 100),
   ...[1, 2, 3, 4, 5, 6].map((n, i) => px('dme', '2109', 'knock' + n, `Knock retard, place ${n} in firing order`, '°', 1, 'Engine', 'slow', (b) => s8(b[i]) * 0.75)),
 ];
+
+// ---- BMW 3 Series F30, F31, F34 (Gran Turismo), petrol. From CSS Electronics' DBC "BMW 3 Series UDS extended addressing 2016", which is
+// converted from https://github.com/OBDb/BMW-3-Series (CC BY-SA 4.0). Left out: what the file calls unverified, and hybrid, diesel and 12-cylinder values.
+// Every CAN frame starts with the address of the computer it is for, written here behind the CAN address: 6F1 + 12 asks, 612 + F1 answers.
+// Not yet checked against answers of a real car.
+const bm = (ecu: string, did: string, id: string, label: string, unit: string, digits: number, group: string, rate: Rate, at: number, n: number, k: number, o = 0, kind: '' | 's' | 'le' = ''): Def =>
+  ({ id: 'f30.' + id, label, unit, digits, group, rate, tx: '6F1' + ecu, rx: `6${ecu}F1`, req: '22' + did, dec: (b) => {
+    if (b.length < at + n) return NaN;
+    let v = 0;
+    for (let i = 0; i < n; i++) v = v * 256 + b[at + (kind === 'le' ? n - 1 - i : i)];
+    if (kind && v >= 2 ** (8 * n - 1)) v -= 2 ** (8 * n);
+    return v * k + o;
+  } });
+const DME = '12', EGS = '18', DSC = '29', EPS = '30', KMH = 0.01 / 3.6;
+const BMW: Def[] = [
+  bm(DME, '4205', 'boost', 'Pressure before the throttle', 'kPa', 0, 'Air and fuel', 'fast', 0, 2, 1 / 128),
+  bm(DME, '4AB0', 'boostset', 'Boost pressure asked for', 'kPa', 0, 'Air and fuel', 'fast', 0, 2, 1 / 256),
+  bm(DME, '4A2D', 'map', 'Intake manifold pressure', 'kPa', 0, 'Air and fuel', 'fast', 0, 2, 1 / 128),
+  bm(DME, '480B', 'pedal', 'Accelerator pedal (DME)', '%', 0, 'Engine', 'fast', 0, 2, 0.01220703125, 0, 's'),
+  bm(DME, '4AB1', 'speed', 'Speed (DME, fine)', 'm/s', 1, 'Engine', 'fast', 0, 2, KMH),
+  bm(DME, '58BA', 'torque', 'Crank torque', 'Nm', 0, 'Engine', 'fast', 0, 2, 0.1),
+  ...(['4A49', '4A4A', '4A4C', '4A4D'] as const).map((did, i) => bm(DME, did, 'ign' + (i + 1), `Ignition timing, cylinder ${i + 1}`, '°', 1, 'Engine', 'mid', 0, 2, 0.1, 0, 's')),
+  bm(DME, '5813', 'load', 'Engine load (DME)', '%', 0, 'Engine', 'mid', 0, 1, 0.75),
+  bm(DME, '5889', 'lambda', 'Lambda (DME)', 'λ', 3, 'Air and fuel', 'mid', 0, 2, 0.000244144350347),
+  bm(DME, '5816', 'lamset', 'Lambda asked for (DME)', 'λ', 3, 'Air and fuel', 'mid', 0, 2, 1 / 4096),
+  bm(DME, '56D7', 'rail', 'Fuel rail pressure (DME)', 'bar', 0, 'Air and fuel', 'mid', 0, 2, 0.02),
+  bm(DME, '58F3', 'lowfuel', 'Fuel pressure, low side', 'bar', 1, 'Air and fuel', 'slow', 0, 2, 0.001),
+  bm(DME, '586F', 'oilp', 'Oil pressure', 'bar', 1, 'Engine', 'mid', 0, 2, 0.001),
+  bm(DME, '5881', 'gear', 'Gear (engine computer)', '', 0, 'Gearbox', 'mid', 0, 1, 1),
+  bm(DME, '4408', 'oil', 'Engine oil', '°C', 0, 'Temperatures', 'slow', 0, 2, 0.1),
+  bm(DME, '5822', 'oil2', 'Engine oil, other reading', '°C', 0, 'Temperatures', 'slow', 0, 1, 1, -60),
+  bm(DME, '4300', 'coolant', 'Engine temperature', '°C', 0, 'Temperatures', 'slow', 0, 1, 0.75, -48),
+  bm(DME, '5890', 'radiator', 'Coolant after the radiator', '°C', 0, 'Temperatures', 'slow', 0, 1, 0.75, -48),
+  bm(DME, '580F', 'iat', 'Intake air (DME)', '°C', 0, 'Temperatures', 'slow', 0, 1, 0.75, -48),
+  bm(DME, '59D4', 'iatthr', 'Air before the throttle', '°C', 0, 'Temperatures', 'slow', 0, 2, 0.0234375, -273, 's'),
+  bm(DME, '582F', 'cat', 'Catalyst', '°C', 0, 'Temperatures', 'slow', 0, 2, 0.1, -273.15),
+  bm(DME, '586A', 'volts', 'Battery (DME)', 'V', 1, 'Other', 'slow', 0, 2, 0.02, 0, 's'),
+  bm(DME, '4A2E', 'revlimit', 'Rev limit', 'rpm', 0, 'Engine', 'slow', 0, 2, 1),
+  bm(EGS, 'DA12', 'atf', 'Gearbox oil', '°C', 0, 'Temperatures', 'slow', 0, 2, 1, -48),
+  bm(EGS, 'DA2A', 'turbine', 'Torque converter speed', 'rpm', 0, 'Gearbox', 'mid', 0, 2, 1, 0, 's'),
+  bm(EGS, 'DA2A', 'output', 'Gearbox output speed', 'rpm', 0, 'Gearbox', 'mid', 2, 2, 1, 0, 's'),
+  bm(EGS, '442F', 'egstq', 'Engine torque (gearbox)', 'Nm', 0, 'Gearbox', 'mid', 0, 2, 1),
+  ...(['fl', 'fr', 'rl', 'rr'] as const).map((w, i) => bm(DSC, 'DBE4', 'w' + w, `Wheel speed ${['front left', 'front right', 'rear left', 'rear right'][i]}`, 'm/s', 1, 'Chassis', 'fast', i * 2, 2, KMH, 0, 's')),
+  bm(DSC, 'DBE5', 'brake', 'Brake pressure', 'bar', 1, 'Chassis', 'fast', 0, 2, 0.1, 0, 's'),
+  bm(EPS, 'DB99', 'steertq', 'Steering torque', 'Nm', 1, 'Chassis', 'mid', 0, 2, 1 / 128, 0, 's'),
+  ...(['front left', 'front right', 'rear left', 'rear right'] as const).flatMap((w, i) => [
+    bm(DSC, 'DC' + (0x98 + i).toString(16).toUpperCase(), 'tp' + i, `Tyre pressure ${w}`, 'bar', 2, 'Tyres', 'slow', 5, 2, 0.001, 0, 'le'),
+    bm(DSC, 'DC' + (0x98 + i).toString(16).toUpperCase(), 'tt' + i, `Tyre temperature ${w}`, '°C', 0, 'Tyres', 'slow', 7, 1, 1, 0, 's'),
+  ]),
+];
 export interface Profile { id: string; name: string; note: string; defs: Def[] }
 export const PROFILES: Profile[] = [
   { id: '', name: 'Any car', note: 'Standard OBD2 values', defs: [] },
   { id: 'p987', name: 'Porsche 987', note: 'Boxster and Cayman 2005 to 2008: adds wheel speeds, steering, brake pressure, yaw, oil pressure, knock and more', defs: P987 },
+  { id: 'f30', name: 'BMW 3 Series F30, F31, F34', note: 'Petrol, 2012 to 2018. Needs the Apex firmware 1.1 on the OBD board. Boost, torque, brakes, oil, tyres; not tried in a car yet', defs: BMW },
 ];
 
 /** A value the user typed in: numbers at a place in the answer, times scale plus offset. */
@@ -105,7 +156,8 @@ export function customProblem(c: Custom): string {
   if (!c.label.trim()) return 'Give it a name.';
   if (!hexOk(c.req, 4, 14) || c.req.length % 2) return 'The request is 2 to 7 bytes in hex, such as 221234.';
   if (!READ.includes(c.req.slice(0, 2))) return `Only requests that read are allowed: ${READ.join(', ')}.`;
-  if (c.tx !== '0' && (!(hexOk(c.tx, 3, 3) || hexOk(c.tx, 8, 8)) || c.tx.length !== c.rx.length || !hexOk(c.rx, 3, 8))) return 'Addresses are 3 or 8 hex digits each, such as 7E0 and 7E8. Use 0 for the engine computer.';
+  if (c.tx !== '0' && (![3, 5, 8].some((n) => hexOk(c.tx, n, n)) || c.tx.length !== c.rx.length || !hexOk(c.rx, 3, 8))) return 'Addresses are 3 or 8 hex digits each, such as 7E0 and 7E8, or 5 for BMW, such as 6F112 and 612F1. Use 0 for the engine computer.';
+  if (c.tx.length === 5 && c.req.length > 12) return 'With such an address the request is 6 bytes at most.';
   if (!(c.at >= 0 && c.at < 200) || !Number.isFinite(c.scale) || !Number.isFinite(c.offset) || c.scale === 0) return 'Check the numbers.';
   return '';
 }
@@ -119,8 +171,9 @@ export function defsFor(o: CarObd | undefined): Def[] {
 }
 const USUAL = ['rpm', 'throttle', 'pedal', 'map', 'ign', 'maf', 'load', 'lam1', 'lam1b', 'stft1', 'ltft1', 'coolant', 'oil', 'iat', 'baro', 'volts', 'fuel', 'rail', 'fuelrate', 'tqact', 'tqref'];
 const USUAL987 = ['wfl', 'wfr', 'wrl', 'wrr', 'yaw', 'brake', 'steer', 'ign', 'oil', 'oilp', 'coolant', 'maf', 'cam1'].map((x) => 'p987.' + x);
+const USUALF30 = ['boost', 'boostset', 'torque', 'wfl', 'wfr', 'wrl', 'wrr', 'brake', 'ign1', 'oilp', 'oil', 'atf', 'tp0', 'tp1', 'tp2', 'tp3'].map((x) => 'f30.' + x);
 export function chosen(o: CarObd | undefined): Def[] {
-  const all = defsFor(o), want = o?.chans ?? [...USUAL, ...USUAL987, ...(o?.custom ?? []).map((c) => c.id)];
+  const all = defsFor(o), want = o?.chans ?? [...USUAL, ...USUAL987, ...USUALF30, ...(o?.custom ?? []).map((c) => c.id)];
   return all.filter((d) => want.includes(d.id));
 }
 
@@ -211,6 +264,9 @@ const DTC: Record<string, string> = {
   P0700: 'Gearbox computer has a fault', P2187: 'Too lean at idle, bank 1', P2189: 'Too lean at idle, bank 2', P2096: 'Too lean after the catalyst, bank 1', P2097: 'Too rich after the catalyst, bank 1',
 };
 export const dtcText = (c: string) => DTC[c] ?? (/^P[13]/.test(c) ? 'Maker\'s own code: look it up for your car' : /^P/.test(c) ? 'Standard engine or gearbox code' : c[0] === 'C' ? 'Chassis' : c[0] === 'B' ? 'Body' : 'Network');
+
+/** The same value under the name each kind of car gives it. */
+export const own = (x: string) => ['p987.' + x, 'f30.' + x];
 
 // ---- units for display. Values are kept in the unit of their definition.
 export interface Shown { unit: string; k: number; o: number; digits: number }

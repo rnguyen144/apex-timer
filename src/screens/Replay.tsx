@@ -15,7 +15,7 @@ import { View3D } from '../ui/View3D';
 
 /** One car in a replay; t0..t1 is the part to play. All cars start together. */
 export interface ReplayItem { label: string; color: string; samples: Sample[]; t0: number; t1: number; /** for the engine data */ rec?: Rec }
-const CAR = ['rpm', 'p987.rpm', 'throttle', 'p987.brake', 'boost', 'coolant'];
+const CAR = ['rpm', 'p987.rpm', 'throttle', 'p987.brake', 'f30.brake', 'boost', 'coolant'];
 /** Engine data of a recording at a moment, as one line. */
 export function carText(r: Rec | undefined, t: number): string {
   const c = r?.ch; if (!c) return '';

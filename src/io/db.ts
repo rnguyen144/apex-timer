@@ -24,7 +24,7 @@ export interface Settings {
   /** Where the board last had a good fix. */
   place: { lat: number; lon: number; at: number } | null;
   /** What to connect to when the app opens. */
-  source: 'board' | 'phone' | '';
+  source: 'board' | 'phone' | 'mapache' | '';
   /** GoPro: when to film by itself, and whether to stay connected all the time. */
   camAuto: AutoRec; camKeep: boolean;
   /** The running log: keep one, with the motion sensor, and the PC it goes to. */

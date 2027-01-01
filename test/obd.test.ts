@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { bytes, chosen, customDef, customProblem, decode, defsFor, dtcs, plan, pollText, positive, PROFILES, shown, STD, sum, supported, vinOf, type Custom } from '../src/core/obd.ts';
 import { CarData, chAt, parseCar } from '../src/core/cardata.ts';
 import { SimObd } from '../src/core/simcar.ts';
+import { MapacheLink, MAPACHE, MAPACHE_POLLS } from '../src/core/mapache.ts';
 
 const near = (a: number, b: number, tol: number, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what}: got ${a}, want ${b}`);
 const val = (req: string, hex: string, id: string, defs = STD) => decode(req, bytes(hex.replace(/ /g, ''))!, defs).find((x) => x.def.id === id)?.v ?? NaN;
@@ -84,3 +85,36 @@ test('history: holes, old values dropped, kept while recording', () => {
 });
 function interpAt(d: CarData, t: number) { const s = d.slice(480, 540)!; return chAt(s.rpm, t); }
 test('refusals are not values', () => { assert.ok(!positive('2104', [0x7f, 0x21, 0x12])); assert.ok(positive('2104', [0x61, 4])); });
+
+const B = PROFILES.find((p) => p.id === 'f30')!.defs;
+test('BMW F30: values where the DBC puts them, addresses, and the list fits the board', () => {
+  const v = (req: string, hex: string, id: string) => val(req, hex, 'f30.' + id, B);
+  near(v('224205', '62 4205 6400', 'boost'), 200, 1e-9); near(v('224AB0', '62 4AB0 C800', 'boostset'), 200, 1e-9);
+  near(v('22DBE4', '62 DBE4 2710 2711 2712 FFFF', 'wfl') * 3.6, 100, 1e-9); near(v('22DBE4', '62 DBE4 2710 2711 2712 FFFF', 'wrr') * 3.6, -0.01, 1e-9);
+  near(v('22DBE5', '62 DBE5 01F4', 'brake'), 50, 1e-9); near(v('224408', '62 4408 03E8', 'oil'), 100, 1e-9); near(v('22DA12', '62 DA12 0088', 'atf'), 88, 1e-9);
+  near(v('22DC99', '62 DC99 00000000 01 6009 14', 'tp1'), 2.4, 1e-9); assert.equal(v('22DC99', '62 DC99 00000000 01 6009 14', 'tt1'), 20);
+  assert.ok(Number.isNaN(v('22DBE4', '62 DBE4 2710', 'wfr')), 'a short answer gives no value'); assert.ok(Number.isNaN(v('224205', '7F2231', 'boost')));
+  for (const d of B) { assert.match(d.tx, /^6F1[0-9A-F]{2}$/); assert.equal(d.rx, `6${d.tx.slice(3)}F1`); assert.match(d.req, /^22[0-9A-F]{4}$/); }
+  const all = plan(defsFor({ profile: 'f30' }), { single: true });
+  assert.ok(all.length <= 80, String(all.length)); assert.ok(pollText(all).length < 1400, String(pollText(all).length));
+  assert.ok(chosen({ profile: 'f30' }).some((d) => d.id === 'f30.brake')); assert.equal(new Set(B.map((d) => d.id)).size, B.length);
+  const c: Custom = { id: 'x', label: 'a', unit: '', tx: '6F112', rx: '612F1', req: '224408', at: 0, bytes: 2, signed: false, little: false, scale: 0.1, offset: 0, rate: 'slow' };
+  assert.equal(customProblem(c), ''); assert.notEqual(customProblem({ ...c, rx: '612' }), ''); assert.notEqual(customProblem({ ...c, req: '22440844094410' }), '');
+});
+
+test('the old Mapache firmware: its seven values, its clock, and nothing else', () => {
+  const k = new MapacheLink(), d = new CarData(); d.setDefs(MAPACHE, MAPACHE_POLLS);
+  const T0 = 1798761600000, at: number[] = [], feed = (l: string, now: number) => { const x = k.feed(l, now); if (x.startsWith('#')) parseCar(x, d.status); else if (x) assert.ok(d.line(x, (us) => { at.push(us / 1e6); return us / 1e6; })); return x; };
+  assert.equal(MAPACHE.length, 7);
+  const say: [string, string, number, string][] = [['0C', 'rpm', 2500.25, 'rpm'], ['0D', 'speed_kmh', 97, 'carspeed'], ['11', 'throttle_pct', 14.9, 'throttle'], ['04', 'load_pct', 35.29, 'load'], ['05', 'coolant_C', 92, 'coolant'], ['0F', 'intake_C', -7, 'iat'], ['0B', 'map_kPa', 181, 'map']];
+  for (const [p, n, v, id] of say) { feed(`O,5000000,${p},${n},${v.toFixed(2)}`, T0); near(d.get(id) * (id === 'carspeed' ? 3.6 : 1), v, 0.006, n); }
+  feed('O,5000000,0C,rpm,0.00', T0); assert.equal(d.get('rpm'), 0);
+  feed('S,12,6,38,0,0,9,0,0,0,5000000', T0); assert.ok(d.on && d.status.rate === 38 && d.status.bus === '500/11');
+  feed('S,12,-,0,0,0,9,0,0,0,5000000', T0); assert.equal(d.status.state, 'search');
+  for (const l of ['# Mapache central', 'A,1,0.0,0.0,1.0', 'N,FL,0,0,0,0,0,1', 'O,1,0C,rpm,', 'O,1,99,x,1', 'O,1,0C', '']) assert.equal(k.feed(l, T0), '', l);
+  // a late line doesn't move the clock; the counter running over and a restart don't either
+  const t = (us: number, now: number) => Number(k.feed(`O,${us},0D,speed_kmh,1.00`, now).split(',')[1]) / 1e6 - T0 / 1000;
+  near(t(6000000, T0 + 1300), 1, 1e-3); near(t(7000000, T0 + 2000), 2, 1e-3);
+  const j = new MapacheLink(), q = (us: number, now: number) => Number(j.feed(`O,${us},0D,speed_kmh,1.00`, now).split(',')[1]) / 1e6 - T0 / 1000;
+  near(q(4294000000, T0), 0, 1e-3); near(q(1032704, T0 + 2000), 2, 1e-3); near(q(900000000, T0 + 900967), 900.967, 0.06); near(q(200000, T0 + 950000), 950, 1e-3);
+});

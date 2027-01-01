@@ -40,7 +40,7 @@ export function DragScreen() {
           <Stat label="Acceleration" value={live ? g.toFixed(2) : '--'} unit="g" />
           {Number.isFinite(e.rpm) ? <Stat label="Engine" value={String(Math.round(e.rpm / 10) * 10)} unit="rpm" /> : <Stat label="Speed error" value={live ? '±' + S(s!.sacc, 2) : '--'} unit={SU()} />}
         </Row>
-        {live && !e.good ? <Text style={[T.dim, { color: C.warn }]}>{e.source?.kind === 'phone' ? 'Phone GPS updates about once a second. Times from it are marked as not valid.' : 'GPS is not accurate enough yet. Wait with a clear view of the sky.'}</Text> : null}
+        {live && !e.good ? <Text style={[T.dim, { color: C.warn }]}>{e.source?.kind === 'phone' || e.source?.kind === 'mapache' ? 'Phone GPS updates about once a second. Times from it are marked as not valid.' : 'GPS is not accurate enough yet. Wait with a clear view of the sky.'}</Text> : null}
         {e.error ? <Text style={{ color: C.bad }}>{e.error}</Text> : null}
         <Row style={{ marginTop: 10 }}>
           {e.source ? <Btn title={e.armed ? 'Stop timing' : 'Start timing'} kind={e.armed ? 'plain' : 'main'} onPress={() => e.arm(!e.armed)} /> : <Btn title="Connect" kind="main" onPress={() => nav.push('Connection', <DeviceScreen />)} />}

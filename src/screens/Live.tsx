@@ -53,7 +53,7 @@ export function LiveScreen() {
         {peaks ? <Btn small title="Reset peaks" onPress={() => e.resetPeaks()} /> : null}
         <Btn small title="Film" onPress={() => nav.push('Camera', <CameraScreen />)} />
         <GoProBtn small />
-        {e.car.on ? <Btn small title="Fault codes" onPress={() => nav.push('Fault codes', <FaultsScreen />)} /> : null}
+        {e.car.on && !e.fixedCar ? <Btn small title="Fault codes" onPress={() => nav.push('Fault codes', <FaultsScreen />)} /> : null}
       </Row>
       <Card>
         <Chart title={`${f.label}, last 30 s`} lines={[{ label: f.label, color: SERIES[0], x: hist.t.map((t) => t - end), y: hist.v.map((v) => v * s.k + s.o) }]} unit={s.unit} digits={s.digits} xUnit="s" height={150} win={[-30, 0]} />

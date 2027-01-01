@@ -16,7 +16,8 @@ export function CarDataScreen() {
   const all = e.allDefs, on = chosen(o), ids = on.map((d) => d.id), polls = plan(on, o), groups = [...new Set(all.map((d) => d.group))];
   const set = (x: string[]) => e.saveObd({ chans: x }), flip = (d: Def) => set(ids.includes(d.id) ? ids.filter((x) => x !== d.id) : [...ids, d.id]);
   const scan = async () => { setBusy(true); const m = await e.scan(); setBusy(false); if (m) say('Not done', m); };
-  const [head, sub] = !c.linked ? ['The OBD board isn\'t connected', 'Flash XIAO-C6-Apex-OBD onto the OBD board and plug it into the car. It finds the GPS board by itself; that one needs firmware 1.4 or newer.']
+  const [head, sub] = e.fixedCar ? !c.linked ? ['Looking for the Mapache board', 'Join its Wi-Fi network "Mapache" and plug the board into the car.'] : s.state !== 'ok' ? ['Looking for the engine computer', 'The ignition has to be on. It tries again every few seconds.'] : [`${s.rate} answers a second`, 'The old firmware reads seven standard values. What is chosen below, the maker\'s own values and fault codes need the Apex firmware on the OBD board.']
+    : !c.linked ? ['The OBD board isn\'t connected', 'Flash XIAO-C6-Apex-OBD onto the OBD board and plug it into the car. It finds the GPS board by itself; that one needs firmware 1.4 or newer.']
     : s.state === 'wait' ? ['Linked. The car is asleep', 'Switch the ignition on.'] : s.state === 'search' ? ['Looking for the engine computer', 'It takes a few seconds. The ignition has to be on.']
     : [`${s.rate} answers a second`, `${polls.length} requests bring ${on.length} values. Fewer values come more often.`];
   return (
@@ -25,16 +26,17 @@ export function CarDataScreen() {
         <Text style={[T.big, { color: s.state === 'ok' && c.linked ? C.good : C.text }]}>{head}</Text>
         <Text style={[T.dim, { marginBottom: 10 }]}>{sub}</Text>
         <Row>
-          <Btn small title="Fault codes" kind="main" disabled={!c.on} onPress={() => nav.push('Fault codes', <FaultsScreen />)} />
-          <Btn small title={busy || e.scanning ? 'Asking the car' : 'Ask what the car has'} disabled={!c.on || busy || e.scanning} onPress={scan} />
+          <Btn small title="Fault codes" kind="main" disabled={!c.on || e.fixedCar} onPress={() => nav.push('Fault codes', <FaultsScreen />)} />
+          <Btn small title={busy || e.scanning ? 'Asking the car' : 'Ask what the car has'} disabled={!c.on || busy || e.scanning || e.fixedCar} onPress={scan} />
         </Row>
         {o?.pids ? <Text style={[T.dim, { marginTop: 10 }]}>{all.filter((d) => d.tx === '0' && d.req.startsWith('01')).length} standard values found{o.vin ? `. VIN ${o.vin}` : ''}{o.gears ? `. ${o.gears.length} gears learned` : ''}</Text> : null}
         {o?.gears ? <Btn small title="Learn the gears again" style={{ alignSelf: 'flex-start', marginTop: 8 }} onPress={() => e.saveObd({ gears: undefined })} /> : null}
       </Card>
       <Card title="Kind of car">
         {PROFILES.map((p) => <Item key={p.id} title={p.name} sub={p.note} mark={(o?.profile ?? '') === p.id ? C.accent : C.line} right={(o?.profile ?? '') === p.id ? 'In use' : undefined} onPress={() => e.saveObd({ profile: p.id, chans: undefined })} />)}
+        {o?.profile === 'f30' && /^obd-1\.0/.test(s.fw) ? <Text style={{ color: C.warn }}>The OBD board has firmware 1.0, which can't ask a BMW's computers. Flash 1.1.</Text> : null}
       </Card>
-      {groups.map((g) => <Card key={g} title={g}>{all.filter((d) => d.group === g).map((d) => { const use = ids.includes(d.id), dead = use && c.dead.has(`${d.tx}/${d.req}`); return <Toggle key={d.id} label={d.label} sub={!use ? undefined : dead ? 'The car doesn\'t answer this' : c.on && Number.isFinite(c.get(d.id)) ? `${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}` : undefined} value={use} onChange={() => flip(d)} />; })}</Card>)}
+      {groups.map((g) => <Card key={g} title={g}>{all.filter((d) => d.group === g).map((d) => { const use = ids.includes(d.id), dead = use && !e.fixedCar && c.dead.has(`${d.tx}/${d.req}`); return <Toggle key={d.id} label={d.label} sub={!use ? undefined : dead ? 'The car doesn\'t answer this' : c.on && Number.isFinite(c.get(d.id)) ? `${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}` : undefined} value={use} onChange={() => flip(d)} />; })}</Card>)}
       <Row style={{ marginBottom: 12 }}>
         <Btn small title="The usual ones" onPress={() => e.saveObd({ chans: undefined })} />
         <Btn small title="All" onPress={() => set(all.map((d) => d.id))} />
@@ -60,7 +62,7 @@ function CustomScreen({ c }: { c?: Custom }) {
         <Field label="Name" value={x.label} onChange={(label) => put({ label })} placeholder="Gearbox oil" />
         <Field label="Request (hex)" value={x.req} onChange={(r) => put({ req: hex(r) })} placeholder="221940" />
         <Row style={{ alignItems: 'flex-start' }}><View style={{ flex: 1 }}><Field label="Send to (0 = engine)" value={x.tx} onChange={(r) => put({ tx: hex(r), ...(hex(r) === '0' ? { rx: '0' } : {}) })} placeholder="7E1" /></View><View style={{ flex: 1 }}><Field label="Answers from" value={x.rx} onChange={(r) => put({ rx: hex(r) })} placeholder="7E9" /></View></Row>
-        <Btn small title="Try it" disabled={!e.car.on} style={{ alignSelf: 'flex-start' }} onPress={test} />
+        <Btn small title="Try it" disabled={!e.car.on || e.fixedCar} style={{ alignSelf: 'flex-start' }} onPress={test} />
         {raw ? <Text style={[num, { fontSize: 13, marginTop: 8 }]}>{raw}</Text> : <Text style={[T.dim, { marginTop: 8 }]}>Shows the bytes that come back, numbered from 0. Only requests that read are possible.</Text>}
       </Card>
       <Card title="What the answer means">

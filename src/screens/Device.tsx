@@ -12,6 +12,7 @@ import { BoardSource, type SourceKind } from '../io/sources';
 
 const KINDS: [SourceKind, string, string][] = [
   ['board', 'Apex GPS board', 'Join the Wi-Fi network "Apex" (password apextimer1) in the phone\'s settings first. If the phone says it has no internet, stay connected.'],
+  ['mapache', 'Old OBD board (Mapache)', 'The OBD board on its older firmware. Join the Wi-Fi network "Mapache" (password mapache123) first and stay connected. Gives rpm, speed, throttle, load, coolant, intake air and manifold pressure of any car. Place and speed come from the phone, so times are not valid.'],
   ['phone', 'This phone\'s GPS', 'About one reading a second: good for the map and for trying the app, too slow for valid times.'],
   ['demo-drag', 'Demo: drag strip', 'Simulated runs, to try everything at home. They are saved like real ones, marked as demo.'],
   ['demo-lap', 'Demo: race track', 'Simulated laps on a made-up track.'],

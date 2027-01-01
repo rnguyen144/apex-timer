@@ -9,13 +9,13 @@ export const BASE: Def[] = [
 ];
 export const WORKED: Def[] = [d('gear', 'Gear', '', 0, 'Worked out'), d('boost', 'Boost', 'kPa', 0, 'Worked out'), d('afr', 'Air to fuel (petrol)', ':1', 1, 'Worked out'), d('slipr', 'Rear wheel slip', '%', 1, 'Worked out')];
 /** Gauges to begin with, best first; those the car doesn't have are left out. */
-export const DASH = ['throttle', 'boost', 'map', 'p987.brake', 'glon', 'glat', 'power', 'oil', 'p987.oil', 'p987.oilp', 'coolant', 'iat', 'afr', 'ign', 'volts', 'alt', 'sats'];
+export const DASH = ['throttle', 'boost', 'map', 'p987.brake', 'f30.brake', 'glon', 'glat', 'power', 'oil', 'p987.oil', 'p987.oilp', 'f30.oil', 'f30.oilp', 'f30.atf', 'coolant', 'iat', 'afr', 'ign', 'volts', 'alt', 'sats'];
 /** Charts to begin with. */
-export const VIEWS = { drag: ['speed', 'glon', 'rpm', 'throttle', 'power'], lap: ['speed', 'glat', 'throttle', 'p987.brake', 'rpm'], drive: ['speed', 'rpm', 'throttle', 'coolant', 'alt'] };
+export const VIEWS = { drag: ['speed', 'glon', 'rpm', 'throttle', 'power'], lap: ['speed', 'glat', 'throttle', 'p987.brake', 'f30.brake', 'rpm'], drive: ['speed', 'rpm', 'throttle', 'coolant', 'alt'] };
 
 /** Outside these a value turns red and is spoken once. In the unit of the value; `rpm`: only above this engine speed. */
 export const ALARMS: Record<string, { lo?: number; hi?: number; rpm?: number; say: string }> = {
-  coolant: { hi: 113, say: 'Coolant is hot' }, 'p987.coolant': { hi: 113, say: 'Engine is hot' }, oil: { hi: 135, say: 'Oil is hot' }, 'p987.oil': { hi: 135, say: 'Oil is hot' },
+  coolant: { hi: 113, say: 'Coolant is hot' }, 'p987.coolant': { hi: 113, say: 'Engine is hot' }, oil: { hi: 135, say: 'Oil is hot' }, 'p987.oil': { hi: 135, say: 'Oil is hot' }, 'f30.oil': { hi: 140, say: 'Oil is hot' }, 'f30.atf': { hi: 125, say: 'Gearbox oil is hot' },
   'p987.oilp': { lo: 150, rpm: 3000, say: 'Oil pressure is low' }, volts: { lo: 12.2, hi: 15.3, rpm: 1500, say: 'Check the battery voltage' },
 };
 export function alarm(id: string, v: number, rpm: number): boolean {

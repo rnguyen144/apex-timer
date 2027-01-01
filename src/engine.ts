@@ -1,8 +1,9 @@
 // The live side of the app: GPS source -> drag detector / lap timer -> saved recordings.
 // It runs whatever screen is open; screens read it several times a second.
 import * as Speech from 'expo-speech';
-import { bytes, chosen, defsFor, dtcs, plan, pollText, sum, supported, vinOf, type CarObd, type Def } from './core/obd';
+import { bytes, chosen, defsFor, dtcs, plan, pollText, sum, supported, vinOf, own, type CarObd, type Def } from './core/obd';
 import { CarData, parseCar } from './core/cardata';
+import { MAPACHE, MAPACHE_POLLS } from './core/mapache';
 import { AutoFilm, CamLink } from './core/camera';
 import { BOOSTED, findGears, gearOf, wheelPower } from './core/channels';
 import { alarm, ALARMS, BASE, DASH, WORKED } from './core/live';
@@ -25,7 +26,7 @@ import { tileStats } from './io/tiles';
 import { mapSeen } from './ui/MapView';
 import { fetchWeather } from './io/online';
 import { orbits } from './io/orbits';
-import { BoardSource, DemoSource, PhoneSource, type Source, type SourceKind } from './io/sources';
+import { BoardSource, DemoSource, MapacheSource, PhoneSource, type Source, type SourceKind } from './io/sources';
 
 export const FREE: Track = { id: '', name: 'Free drive', closed: true, start: makeGate(0, 0, 0, 1), finish: null, sectors: [] };
 const IMU_KEEP = 200;       // s of motion readings kept, for the longest run
@@ -69,6 +70,8 @@ class Engine {
   readonly car = new CarData();         // from the OBD board
   readonly base = new CarData();        // from GPS and sensor, for the live charts
   scanning = false;
+  /** The OBD board has the old Mapache firmware: seven values, and no questions. */
+  fixedCar = false;
   private carKey = ''; private carSent = 0; private carText = ''; private scanned = '';
   // the drive being logged by itself
   drive: { id: string; samples: Sample[]; rest: number; saved: number } | null = null;
@@ -104,7 +107,8 @@ class Engine {
   connect(kind: SourceKind) {
     this.disconnect();
     log.add('source', kind);
-    if (kind === 'board' || kind === 'phone') { if (db.settings.source !== kind) db.set({ source: kind }); }
+    this.fixedCar = kind === 'mapache';
+    if (kind === 'board' || kind === 'phone' || kind === 'mapache') { if (db.settings.source !== kind) db.set({ source: kind }); }
     this.car.clear(); this.cam.clear(); this.base.clear(); this.base.setDefs([...BASE], []); this.carKey = ''; this.scanned = ''; this.lead = []; this.setCar();
     this.det.reset();
     this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.last = null; this.wallOff = NaN; this.live = [];
@@ -112,7 +116,7 @@ class Engine {
     this.nav.latency = db.settings.latency;
     void orbits.refresh();
     const on = (s: Sample, us?: number) => this.onSample(s, us);
-    this.source = kind === 'board' ? new BoardSource(db.settings.url, on, (us, a, g) => this.onImu(us, a, g), (l) => this.onCar(l), () => { void this.aid(); }) : kind === 'phone' ? new PhoneSource(on) : new DemoSource(kind, on, (l) => this.onCar(l));
+    this.source = kind === 'board' ? new BoardSource(db.settings.url, on, (us, a, g) => this.onImu(us, a, g), (l) => this.onCar(l), () => { void this.aid(); }) : kind === 'phone' ? new PhoneSource(on) : kind === 'mapache' ? new MapacheSource(on, (l) => this.onCar(l)) : new DemoSource(kind, on, (l) => this.onCar(l));
     if (kind === 'demo-lap' && !db.tracks.some((t) => t.id === 'demo')) db.saveTrack(simLaps({ pace: [1] }).track);
     if (kind === 'demo-lap') db.set({ trackId: 'demo' });
   }
@@ -243,7 +247,8 @@ class Engine {
     const map = this.car.get('map'); if (Number.isFinite(map)) { const b = this.car.get('baro'), x = map - (Number.isFinite(b) ? b : 101); if (x > BOOSTED || this.base.now.has('boost')) put('boost', x); }
     const lam = [this.car.get('lam1'), this.car.get('lam1b')].find(Number.isFinite); if (lam !== undefined) put('afr', lam * 14.7);
     for (const id in ALARMS) if (alarm(id, this.car.get(id), rpm) && at - (this.warned[id] ?? 0) > 60000) { this.warned[id] = at; this.say(ALARMS[id].say); }
-    if (v > 3) put('slipr', ((this.car.get('p987.wrl') + this.car.get('p987.wrr')) / 2 / v - 1) * 100);
+    const rear = (x: string) => own(x).map((id) => this.car.get(id)).find(Number.isFinite) ?? NaN;
+    if (v > 3) put('slipr', ((rear('wrl') + rear('wrr')) / 2 / v - 1) * 100);
   }
   get rpm() { const x = this.car.get('rpm'); return Number.isFinite(x) ? x : this.car.get('p987.rpm'); }
   private of(id: string) { return id in DEF ? this.base : this.car; }
@@ -256,25 +261,27 @@ class Engine {
     const has = (id: string) => this.base.now.has(id);
     return [...BASE, ...WORKED.filter((d) => has(d.id)), ...this.car.list];
   }
-  get dash(): string[] { const d = this.liveDefs, ok = (id: string) => d.some((x) => x.id === id && (id in DEF || this.car.now.has(id))); return db.settings.dash.length ? db.settings.dash : DASH.filter(ok).slice(0, 9); }
+  get dash(): string[] { const d = this.liveDefs, ok = (id: string) => d.some((x) => x.id === id && (id in DEF || this.car.now.has(id))); return db.settings.dash.length ? db.settings.dash : (this.fixedCar ? ['carspeed', 'throttle', 'load', 'map', 'boost', 'coolant', 'iat', 'glon', 'glat'] : DASH).filter(ok).slice(0, 9); }
 
   // ---- car: the board asks, the app says what
   private setCar() {
     const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single]);
     if (key === this.carKey) return;
     this.carKey = key;
+    if (this.fixedCar) { this.car.setDefs(MAPACHE, MAPACHE_POLLS); return; }
     const defs = chosen(o), polls = plan(defs, o);
     this.car.setDefs(defs, polls);
     // before the car has said what it supports, ask only for what practically every car has
     this.carText = pollText(o?.pids ? polls : plan(defs.filter((d) => ['rpm', 'throttle', 'coolant', 'iat'].includes(d.id) || d.tx !== '0'), o));
     this.carSent = 0;
   }
-  private carTime = (us: number) => (this.source?.kind.startsWith('demo') ? us / 1e6 : this.clock.ok ? this.clock.at(us, this.nav.latency) : NaN);
+  private carTime = (us: number) => (this.fixedCar || this.source?.kind.startsWith('demo') ? us / 1e6 : this.clock.ok ? this.clock.at(us, this.nav.latency) : NaN);
   private onCar(l: string) {
     if (l.startsWith('# cam')) { this.cam.line(l); return; }
     if (l[0] === 'O') { this.car.line(l, this.carTime); return; }
     if (!l.includes(' fw=')) return;
     parseCar(l, this.car.status);
+    if (this.fixedCar) return;
     const now = Date.now(), want = sum(this.carText);
     if (this.car.status.cfg !== want && now - this.carSent > 2500) { this.carSent = now; this.source?.send(`XP${want};${this.carText}\n`); }
     if (this.car.status.state === 'ok' && !db.car.obd?.pids && this.scanned !== db.car.id && !this.scanning) { this.scanned = db.car.id; void this.scan(); }
@@ -282,7 +289,7 @@ class Engine {
   /** One question to the car; null = no answer. */
   async ask(tx: string, rx: string, req: string, ms = 1800): Promise<number[] | null> {
     const s = this.source;
-    if (!s || !this.car.linked) return null;
+    if (!s || !this.car.linked || this.fixedCar) return null;
     return new Promise((done) => {
       const end = (b: number[] | null) => { clearTimeout(t); if (this.car.onAnswer === on) this.car.onAnswer = null; done(b); }, t = setTimeout(() => end(null), ms);
       const on = (x: string, q: string, b: number[] | null) => { if (x === tx && q === req) end(b); };
@@ -293,6 +300,7 @@ class Engine {
   /** Find out what this car can tell. */
   async scan(): Promise<string> {
     if (this.scanning) return '';
+    if (this.fixedCar) return 'The old firmware can\'t ask the car questions.';
     if (!this.car.on) return 'The car doesn\'t answer yet. Is the ignition on?';
     this.scanning = true;
     const id = db.car.id;

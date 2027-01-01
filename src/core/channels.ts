@@ -1,5 +1,6 @@
 // Everything that can be plotted for a recording: from GPS and motion sensor, from the car, and worked out from both.
 import type { Rec, Sample } from './types.ts';
+import { own } from './obd.ts';
 import { chAt, type Channel, type Channels } from './cardata.ts';
 import { cumDist, gForces, seek } from './trace.ts';
 import { angDiff } from './geo.ts';
@@ -101,7 +102,7 @@ export function channelsOf(s: readonly Sample[], ch: Channels | undefined, car: 
     if (!rate) add('fuelcalc', 'Fuel use (from air flow)', 'L/h', 1, 'Worked out', lph);
     add('economy', 'Economy', 'km/L', 1, 'Worked out', smooth(t, lph.map((x, i) => (v[i] > 3 && x > 0.2 ? Math.min(100, (v[i] * 3.6) / x) : NaN)), 1));
   }
-  const w = ['wfl', 'wfr', 'wrl', 'wrr'].map((x) => on(ch?.['p987.' + x]));
+  const w = ['wfl', 'wfr', 'wrl', 'wrr'].map((x) => on(pick(...own(x))));
   if (w.every(Boolean)) {
     const [fl, fr, rl, rr] = w as number[][], slip = (a: number[], b: number[]) => t.map((_, i) => (v[i] > 3 ? ((a[i] + b[i]) / 2 / v[i] - 1) * 100 : NaN));
     add('slipf', 'Front wheel slip', '%', 1, 'Worked out', slip(fl, fr)); add('slipr', 'Rear wheel slip', '%', 1, 'Worked out', slip(rl, rr));

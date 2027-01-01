@@ -2,7 +2,7 @@
 import type { DragRec, Rec, Sample } from './types.ts';
 import { cumDist, gForces, sampleAt } from './trace.ts';
 import { chAt } from './cardata.ts';
-import { shown } from './obd.ts';
+import { own, shown } from './obd.ts';
 import { fmt, lapTime, speedUnit, speedVal, type Units } from './units.ts';
 
 const p2 = (n: number, w = 2) => String(n).padStart(w, '0');
@@ -100,7 +100,7 @@ export function overlayAt(r: Rec, t: number, u: Units, g = gForces(r.samples)): 
   return { speed: s ? fmt(speedVal(s.v, u), 0) : '--', unit: speedUnit(u), gLon: s ? g.lon[i] : 0, gLat: s ? g.lat[i] : 0, clock, line, car: s ? carLine((id) => (r.ch?.[id] ? chAt(r.ch[id], t) : NaN)) : '' };
 }
 export function carLine(get: (id: string) => number, gear = NaN): string {
-  const a = (...ids: string[]) => ids.map(get).find(Number.isFinite) ?? NaN, rpm = a('rpm', 'p987.rpm'), thr = a('pedal', 'throttle'), brk = get('p987.brake');
+  const a = (...ids: string[]) => ids.map(get).find(Number.isFinite) ?? NaN, rpm = a('rpm', 'p987.rpm'), thr = a('pedal', 'throttle'), brk = a(...own('brake'));
   return [Number.isFinite(rpm) ? `${Math.round(rpm / 10) * 10} rpm` : '', gear > 0 ? `gear ${gear}` : '', Number.isFinite(thr) ? `throttle ${thr.toFixed(0)}%` : '', brk > 1 ? `brake ${brk.toFixed(0)} bar` : ''].filter(Boolean).join('   ');
 }
 const finished = (r: DragRec, t: number) => r.results.filter((x) => x.tEnd <= t).sort((a, b) => a.tEnd - b.tEnd);

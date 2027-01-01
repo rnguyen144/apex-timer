@@ -5,10 +5,11 @@ import { GpsParser, LineSplitter, newStatus, parseImu, parseStatus, type Status 
 import { simDrag, simLaps, toLine } from '../core/sim';
 import type { V3 } from '../core/mount';
 import { SimObd } from '../core/simcar';
+import { MapacheLink } from '../core/mapache';
 import { log } from './log';
 import { BOARD_URL, OLD_BOARD_URL } from './address';
 
-export type SourceKind = 'board' | 'phone' | 'demo-drag' | 'demo-lap';
+export type SourceKind = 'board' | 'phone' | 'mapache' | 'demo-drag' | 'demo-lap';
 export interface Source {
   kind: SourceKind; name: string;
   state: 'connecting' | 'open' | 'closed';
@@ -30,6 +31,8 @@ export class BoardSource implements Source {
   private lastMsg = 0;
   /** Every line as it came, for a raw recording. */
   onLine: ((l: string) => void) | null = null;
+  /** Which lines go into the log. */
+  wants: (l: string) => boolean = () => true;
   get corrected() { return this.parser.corrected; }
   private tries = 0;
   private parser = new GpsParser();
@@ -64,7 +67,7 @@ export class BoardSource implements Source {
       this.lastMsg = Date.now();
       split.feed(e.data, (l) => {
         this.onLine?.(l);
-        log.line(l);
+        if (this.wants(l)) log.line(l);
         if (l.startsWith('# car') || l.startsWith('# cam') || l.startsWith('O,')) this.onCar(l);
         else if (l.startsWith('#')) parseStatus(l, this.status);
         else if (l[0] === 'I') { const i = parseImu(l); if (i) this.onImu(i.us, i.a, i.g); }
@@ -101,6 +104,23 @@ export class PhoneSource implements Source {
   }
   send() {}
   stop() { this.stopped = true; this.sub?.remove(); }
+}
+
+/** The OBD board on its older firmware: engine data from its own Wi-Fi, speed and place from the phone. */
+export class MapacheSource implements Source {
+  kind = 'mapache' as const; name = 'Mapache OBD board and phone GPS'; status = newStatus();
+  private phone: PhoneSource; private board: BoardSource;
+  constructor(onSample: OnSample, onCar: OnCar) {
+    const link = new MapacheLink(), none = () => {};
+    this.phone = new PhoneSource(onSample);
+    this.board = new BoardSource(OLD_BOARD_URL, none, none, none, none);
+    this.board.wants = (l) => 'OS#'.includes(l[0]);         // not its motion sensors: hundreds of lines a second
+    this.board.onLine = (l) => { const x = link.feed(l, Date.now()); if (x) onCar(x); };
+  }
+  get state(): Source['state'] { return this.board.state; }
+  get error() { return this.board.error || this.phone.error; }
+  send() {}
+  stop() { this.phone.stop(); this.board.stop(); }
 }
 
 /** Simulated drives, sent through the same text format as the board. */

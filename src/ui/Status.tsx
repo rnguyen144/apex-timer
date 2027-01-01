@@ -13,7 +13,7 @@ const Dot = ({ color }: { color: string }) => <View style={{ width: 9, height: 9
 export function gpsChip(): { color: string; text: string } {
   const e = engine, s = e.source;
   if (!s) return { color: C.dim, text: 'Not connected' };
-  if (s.state !== 'open') return { color: C.warn, text: s.kind === 'board' ? 'Looking for the board' : s.error || 'Starting' };
+  if (s.state !== 'open') return { color: C.warn, text: s.kind === 'board' || s.kind === 'mapache' ? 'Looking for the board' : s.error || 'Starting' };
   if (!e.fresh || !e.last) return { color: C.warn, text: 'No GPS data' };
   if (e.last.fix < 3) return { color: C.warn, text: e.last.sats ? `Finding satellites (${e.last.sats})` : 'Finding satellites' };
   return { color: e.good ? C.good : C.warn, text: `GPS ±${D(e.posError)} ${DU()}` };

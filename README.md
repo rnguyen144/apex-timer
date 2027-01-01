@@ -31,6 +31,10 @@ After a change, run `publish.cmd`. On another PC, log in once first: `npx eas-cl
    The dot next to **Motion** in the top strip turns green when it has learned its place. Until then the GPS alone times the runs.
 7. Optional: plug the OBD board into the car. It joins the same Wi-Fi by itself, and the strip shows **Car**.
 
+An OBD board that still has the older XIAO-C6-OBD2 firmware (network **Mapache**, password `mapache123`) works on its own: join its network,
+then **Setup > Board and GPS > Old OBD board (Mapache)**. It gives rpm, speed, throttle, load, coolant, intake air and manifold pressure;
+place and speed come from the phone. The maker's own values, other requests and fault codes need the Apex firmware.
+
 The XIAO-C6-GPS-IMU firmware in Wi-Fi host mode works too (network Mapache, same address), without slope from
 vertical speed.
 
@@ -41,7 +45,7 @@ Five tabs: **Live**, **Timing** (runs and laps), **Logs**, **Map**, **Setup**. T
 | | |
 |---|---|
 | Live | Speed, gear, rpm bar, any nine or more gauges you choose, peaks, a 30 s chart of whatever you tap, grip circle, warnings (spoken too) when something runs hot |
-| Engine data | Standard OBD2 values of any car, the Porsche 987's own ones (wheel speeds, steering, brake pressure, yaw, oil pressure, knock), or your own requests with a formula. Reads fault codes and the VIN; never clears or writes anything |
+| Engine data | Standard OBD2 values of any car, the Porsche 987's own ones (wheel speeds, steering, brake pressure, yaw, oil pressure, knock), those of the BMW 3 Series F30, F31 and F34 (boost, torque, wheel speeds, brake and oil pressure, gearbox oil, tyres), or your own requests with a formula. Reads fault codes and the VIN; never clears or writes anything |
 | Drive logs | Every drive is saved by itself, from moving off until two minutes after parking |
 | Analysis | Any channels stacked with one cursor, zoomed by two fingers, by time or distance; X-Y plots; lowest, average and highest of the part shown; map coloured by any channel. Worked out: wheel power, torque, gear, boost, wheel slip, corner radius, slope, fuel use |
 | Dyno | Power and torque curves from full-throttle pulls in one gear, several on top of each other |
@@ -73,7 +77,7 @@ select both and drop them on `tools\burn-overlay.cmd` (needs ffmpeg: `winget ins
 - The GoPro control and live picture have not been tried with a real camera, a real camera board or an iPhone yet, only with stand-ins.
 - A HERO11 can't send its live picture while it records; the picture pauses then. Its Wi-Fi has to be on 2.4 GHz.
 - Wheel power is an estimate from speed, weight, slope and typical air drag. Set the car's weight.
-- The OBD board has only been tried with a simulated car so far, not in a real one.
+- The OBD board has only been tried with a simulated car so far, not in a real one. The BMW values are as the DBC file gives them, not yet compared with a car.
 - Phone GPS gives about one reading a second. Times from it are marked not valid.
 
 ## How times are worked out
@@ -149,6 +153,9 @@ learned, and every run with and without the sensor. The file shows where you wer
 The app sends the OBD board a list of requests; the board keeps it and polls it by itself from power-up. Answers come through the GPS
 board with the time they were asked, on the same clock as GPS and motion. `src/core/obd.ts` holds the requests and formulas,
 `src/core/channels.ts` everything worked out from them. The Porsche formulas come from PIWIS-9x7-decode.
+The BMW ones come from the DBC of CSS Electronics, converted from [OBDb/BMW-3-Series](https://github.com/OBDb/BMW-3-Series)
+([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)); a selection, rewritten as code. They need OBD firmware 1.1, which knows BMW's addressing.
+`src/core/mapache.ts` translates the lines of the older firmware.
 
 ## GoPro control and live picture
 
