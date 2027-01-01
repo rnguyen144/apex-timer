@@ -134,16 +134,16 @@ const BMW: Def[] = [
 ];
 // ---- BMW Z4 (G29), from CSS Electronics' DBC "BMW Z4 UDS extended addressing 2019-on", converted from https://github.com/OBDb/BMW-Z4 (CC BY-SA 4.0).
 // Mostly the 3 Series' questions, under the same ids. The file calls rpm, pedal, wanted lambda, gear, second oil reading, radiator, gearbox oil and battery
-// voltage unverified; they are in because question and formula are those of the 3 Series file. Not yet checked with a real Z4.
+// voltage unverified; they are in because question and formula are those of the 3 Series file.
+// Checked with a real Z4, parked with the engine running (2026-12-31): all plausible but these. Engine temperature (4300) brings two bytes in tenths of a kelvin,
+// not one as in the file. Left out: 4C5B (exhaust temperature never moved), 402B (battery: empty). Battery voltage (5853) and gearbox oil (DA12) are refused.
 // Left out: yaw rate, which the file gives in m/s2, and hybrid and electric values.
-const KOMBI = '60', NOT_Z4 = ['iatthr', 'oil'];
+const KOMBI = '60', NOT_Z4 = ['iatthr', 'oil', 'coolant'];
 const Z4: Def[] = [
   ...BMW.filter((d) => !NOT_Z4.includes(d.id.slice(4)) && !/^f30\.t[pt]\d$/.test(d.id)),
   bm(DME, '4408', 'oil', 'Engine oil', '°C', 0, 'Temperatures', 'slow', 0, 2, 0.1, -273.15),
-  bm(DME, '4C5B', 'egt', 'Exhaust gas, calculated', '°C', 0, 'Temperatures', 'slow', 2, 2, 0.1),
+  bm(DME, '4300', 'coolant', 'Engine temperature', '°C', 0, 'Temperatures', 'slow', 0, 2, 0.1, -273.15),
   bm(DME, '40CB', 'ethanol', 'Ethanol in the fuel', '%', 0, 'Air and fuel', 'slow', 13, 1, 0.5),
-  bm(DME, '402B', 'battemp', 'Battery temperature', '°C', 0, 'Other', 'slow', 0, 2, 0.1, 0, 's'),
-  bm(DME, '402B', 'batamp', 'Battery current', 'A', 1, 'Other', 'slow', 4, 2, 0.08, -200),
   bm(DSC, '04', 'steer', 'Steering angle', '°', 0, 'Chassis', 'fast', 0, 2, 0.125, 0, 's'),
   bm(DSC, '04', 'alon', 'Acceleration (stability control)', 'g', 2, 'Chassis', 'fast', 2, 2, 0.004 / 9.80665, 0, 's'),
   bm(DSC, '04', 'alat', 'Side acceleration (stability control)', 'g', 2, 'Chassis', 'fast', 4, 2, 0.004 / 9.80665, 0, 's'),
@@ -159,11 +159,11 @@ const twins = (list: Twin[]): Def[] => list.map(([id, did, n, k, o, kind, rate, 
 const SAME: Twin[] = [
   ['rpm', '4807', 2, 0.5, 0, 's', 'fast'], ['pedal', '480B', 2, 0.01220703125, 0, 's', 'mid'], ['carspeed', '4AB1', 2, KMH, 0, '', 'mid'],
   ['map', '4A2D', 2, 1 / 128, 0, '', 'mid'], ['ign', '4A49', 2, 0.1, 0, 's', 'mid'], ['load', '5813', 1, 0.75, 0, '', 'mid'], ['lam1', '5889', 2, 0.000244144350347, 0, '', 'mid'],
-  ['coolant', '4300', 1, 0.75, -48, '', 'slow'], ['iat', '580F', 1, 0.75, -48, '', 'slow'], ['volts', '5853', 2, 0.001, 0, '', 'slow'],
+  ['iat', '580F', 1, 0.75, -48, '', 'slow'], ['volts', '5853', 2, 0.001, 0, '', 'slow'],
 ];
 const TWINS: Record<string, Def[]> = {
-  f30: twins([...SAME, ['throttle', '4600', 2, 1 / 128, 0, 's', 'fast'], ['oil', '4408', 2, 0.1, 0, '', 'slow']]),
-  z4: twins([...SAME, ['oil', '4408', 2, 0.1, -273.15, '', 'slow'], ['baro', '4201', 2, 1 / 256, 0, '', 'slow'], ['ambient', 'D112', 1, 0.5, -40, '', 'slow', KOMBI]]),
+  f30: twins([...SAME, ['throttle', '4600', 2, 1 / 128, 0, 's', 'fast'], ['coolant', '4300', 1, 0.75, -48, '', 'slow'], ['oil', '4408', 2, 0.1, 0, '', 'slow']]),
+  z4: twins([...SAME, ['coolant', '4300', 2, 0.1, -273.15, '', 'slow'], ['oil', '4408', 2, 0.1, -273.15, '', 'slow'], ['baro', '4201', 2, 1 / 256, 0, '', 'slow'], ['ambient', 'D112', 1, 0.5, -40, '', 'slow', KOMBI]]),
 };
 export const isBmw = (profile?: string) => !!profile && profile in TWINS;
 /** What to ask a BMW when no standard question may be sent: the maker's values chosen, and the standard ones it has its own question for. */
@@ -171,24 +171,29 @@ export const ownDefs = (o: CarObd | undefined): Def[] => chosen({ ...o, pids: un
 export const hasTwin = (profile: string | undefined, id: string) => !!TWINS[profile ?? '']?.some((d) => d.id === id);
 /** What to ask it along with standard questions, when its own stay unanswered: the basics are in, whatever was chosen. */
 export const mixedDefs = (o: CarObd | undefined): Def[] => { const c = chosen(o), all = defsFor(o); return all.filter((d) => c.includes(d) || (d.tx === '0' && ['rpm', 'carspeed', 'throttle', 'load', 'coolant', 'iat', 'map'].includes(d.id) && c.some((x) => hasTwin(o?.profile, x.id)))); };
-/** Two of the maker's values (service 22) in one question, where the computer takes that. ok: questions it has answered. */
-export function pairUp(polls: Poll[], duo: ReadonlySet<string>, ok: ReadonlySet<string>): Poll[] {
-  const out: Poll[] = [], open = new Map<string, Poll>();
-  for (const p of polls) {
-    if (!duo.has(p.tx) || p.req.length !== 6 || !p.req.startsWith('22') || !ok.has(`${p.tx}/${p.req}`)) { out.push(p); continue; }
-    const key = `${p.tx}/${p.ms}`, first = open.get(key);
-    if (first) { first.req += p.req.slice(2); open.delete(key); } else { const q = { ...p }; out.push(q); open.set(key, q); }
+/** Several of the maker's values (service 22) in one question, where the computer takes that. size: how many, by computer; ok: questions it has
+ *  answered; len: how many bytes each brings. Quick values are put together with quick ones; a slower one may fill a place left over. */
+export function group(polls: Poll[], size: ReadonlyMap<string, number>, ok: ReadonlySet<string>, len: ReadonlyMap<string, number>): Poll[] {
+  const out: Poll[] = [], open = new Map<string, { p: Poll; n: number; bytes: number; ms: number }>();
+  const can = (p: Poll) => (size.get(p.tx) ?? 1) > 1 && /^22.{4}$/.test(p.req) && ok.has(`${p.tx}/${p.req}`);
+  for (const p of polls) if (!can(p)) out.push(p);
+  for (const p of polls.filter(can).sort((a, b) => a.ms - b.ms)) {
+    const more = 2 + (len.get(`${p.tx}/${p.req}`) ?? 2), g = open.get(p.tx);
+    if (g && g.n < size.get(p.tx)! && p.ms <= 10 * Math.max(25, g.ms) && (g.n < 2 || g.bytes + more <= LONGEST)) { g.p.req += p.req.slice(2); g.n++; g.bytes += more; }
+    else { const q = { ...p }; out.push(q); open.set(p.tx, { p: q, n: 1, bytes: 1 + more, ms: p.ms }); }
   }
   return out;
 }
+/** Bytes in an answer to several questions in one; a longer one would hold up the quick values. */
+export const LONGEST = 70;
 /** The single questions in one: 2242054807 -> 224205, 224807. */
-export const singles = (req: string) => (/^22(.{4})(.{4})$/.test(req) ? ['22' + req.slice(2, 6), '22' + req.slice(6)] : [req]);
+export const singles = (req: string) => (/^22(.{4}){2,}$/.test(req) ? req.slice(2).match(/.{4}/g)!.map((x) => '22' + x) : [req]);
 export interface Profile { id: string; name: string; note: string; defs: Def[] }
 export const PROFILES: Profile[] = [
   { id: '', name: 'Any car', note: 'Standard OBD2 values', defs: [] },
   { id: 'p987', name: 'Porsche 987', note: 'Boxster and Cayman 2005 to 2008: adds wheel speeds, steering, brake pressure, yaw, oil pressure, knock and more', defs: P987 },
   { id: 'f30', name: 'BMW 3 Series F30, F31, F34', note: 'Petrol, 2012 to 2018. Needs the Apex firmware 1.1 on the OBD board. Boost, torque, brakes, oil, tyres', defs: BMW },
-  { id: 'z4', name: 'BMW Z4 (G29)', note: 'From 2019. Needs the Apex firmware 1.1 on the OBD board. Like the 3 Series, and steering angle and ethanol content; not tried in a car yet', defs: Z4 },
+  { id: 'z4', name: 'BMW Z4 (G29)', note: 'From 2019. Needs the Apex firmware 1.1 on the OBD board. Like the 3 Series, and steering angle and ethanol content', defs: Z4 },
 ];
 
 /** A value the user typed in: numbers at a place in the answer, times scale plus offset. */
@@ -279,8 +284,24 @@ export function bytes(hex: string): number[] | null {
 export const positive = (req: string, b: ArrayLike<number>) => b.length > 0 && b[0] === parseInt(req.slice(0, 2), 16) + 0x40;
 
 const byPid = new Map(STD.map((d) => [parseInt(d.req.slice(2), 16), d]));
+/** The answer to several questions in one, as the answers to each. 62, first number, its bytes, second number, its bytes... Nobody says how long
+ *  each is: go by what it brought when asked alone (len), else look for the next number. What the computer doesn't know it may leave out. */
+export function split(req: string, b: number[], len: (req: string) => number | undefined, least: (req: string) => number = () => 1): { req: string; b: number[] }[] {
+  const all = singles(req), out: { req: string; b: number[] }[] = [], is = (i: number, q: string) => b[i] === parseInt(q.slice(2, 4), 16) && b[i + 1] === parseInt(q.slice(4), 16);
+  if (!positive(req, b)) return out;
+  for (let i = 1, k = 0; k < all.length; k++) {
+    if (!is(i, all[k])) continue;
+    const rest = all.slice(k + 1), from = i + 2, n = len(all[k]);
+    let end = b.length;
+    if (n !== undefined && (from + n === b.length || rest.some((q) => is(from + n, q)))) end = from + n;
+    else if (rest.length) { end = from + least(all[k]); while (end < b.length && !rest.some((q) => is(end, q))) end++; }
+    out.push({ req: all[k], b: [0x62, b[i], b[i + 1], ...b.slice(from, end)] });
+    i = Math.min(end, b.length);
+  }
+  return out;
+}
 /** The values in one answer. Mode 01 answers can hold several PIDs one after the other. */
-export function decode(req: string, b: number[], defs: readonly Def[]): { def: Def; v: number }[] {
+export function decode(req: string, b: number[], defs: readonly Def[], len?: (req: string) => number | undefined): { def: Def; v: number }[] {
   if (!positive(req, b)) return [];
   const out: { def: Def; v: number }[] = [];
   if (b[0] === 0x41) {
@@ -294,20 +315,10 @@ export function decode(req: string, b: number[], defs: readonly Def[]): { def: D
     }
     return out;
   }
-  const two = singles(req);
-  if (two.length === 2) {
-    // 62, first number, its bytes, second number, its bytes. Nobody says how long the first one's are: look for the second number.
-    const [x, y] = [parseInt(req.slice(6, 8), 16), parseInt(req.slice(8), 16)];
-    if (b[1] !== parseInt(req.slice(2, 4), 16) || b[2] !== parseInt(req.slice(4, 6), 16)) return out;
-    const a = defs.filter((d) => d.req === two[0]);
-    for (let i = 4; i + 2 < b.length; i++) {
-      if (b[i] !== x || b[i + 1] !== y) continue;
-      const own = b.slice(3, i);
-      if (!a.every((d) => d.least === undefined || own.length >= d.least)) continue;
-      return [...decode(two[0], b.slice(0, i), defs), ...decode(two[1], [0x62, x, y, ...b.slice(i + 2)], defs)];
-    }
-    return out;
-  }
+  const all = singles(req);
+  if (all.length > 1) return split(req, b, (q) => len?.(q), (q) => Math.max(1, ...defs.filter((d) => d.req === q).map((d) => d.least ?? 1))).flatMap((x) => decode(x.req, x.b, defs));
+  // a late answer to another question
+  if (/^(21|22|1A)/.test(req)) for (let i = 1; i < req.length / 2; i++) if (b[i] !== parseInt(req.slice(2 * i, 2 * i + 2), 16)) return out;
   const body = b.slice(req.length / 2);
   for (const d of defs) if (d.req === req) { const v = d.dec(body); if (Number.isFinite(v)) out.push({ def: d, v }); }
   return out;

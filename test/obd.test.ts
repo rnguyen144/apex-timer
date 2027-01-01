@@ -4,7 +4,7 @@ import { bytes, chosen, customDef, customProblem, decode, defsFor, dtcs, plan, p
 import { CarData, chAt, parseCar } from '../src/core/cardata.ts';
 import { SimObd } from '../src/core/simcar.ts';
 import { OwnFirst } from '../src/core/ownfirst.ts';
-import { broadcast, fromCar, mixedDefs, ownDefs, pairUp, toCar } from '../src/core/obd.ts';
+import { broadcast, fromCar, mixedDefs, group, LONGEST, ownDefs, split, toCar } from '../src/core/obd.ts';
 import { hostFor, statLines, MapacheLink, MAPACHE, MAPACHE_POLLS } from '../src/core/mapache.ts';
 
 const near = (a: number, b: number, tol: number, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what}: got ${a}, want ${b}`);
@@ -162,12 +162,22 @@ test('BMW: its own questions bring the standard values, two in one', () => {
   assert.ok(defs.every((d) => d.tx !== '0')); for (const id of ['rpm', 'throttle', 'carspeed', 'map', 'load', 'coolant', 'iat', 'volts', 'f30.boost', 'f30.wfl']) assert.ok(defs.some((d) => d.id === id), id);
   const b = new SimObd(), d = new CarData(), run = (p: typeof one, t0: number) => { const text = pollText(p); d.setDefs(defs, p); b.command(`P${sum(text)};${text}`); for (let t = t0; t < t0 + 6; t += 0.05) for (const l of b.tick(t, 0, 0)) if (l[0] === 'O') d.line(l, (us) => us / 1e6); };
   b.bmw = true; run(one, 0); near(d.get('rpm'), 780, 5); near(d.get('oil'), 94, 1e-6); near(d.get('coolant'), 94.5, 1e-6); near(d.get('volts'), 14.2, 1e-6); assert.ok(d.heard.has('6F112'));
-  const two = pairUp(one, new Set(['6F112']), d.good), long = two.filter((p) => p.req.length === 10);
+  const two = group(one, new Map([['6F112', 2]]), d.good, d.len), long = two.filter((p) => p.req.length === 10);
   assert.ok(long.length >= 2 && two.length < one.length && long.every((p) => p.req.length <= 12)); assert.ok(one.every((p) => p.req.length === 6), 'the single list is left as it was');
   d.now.clear(); run(two, 6); near(d.get('rpm'), 780, 5); near(d.get('volts'), 14.2, 1e-6); near(d.get('throttle'), 13, 2); assert.ok(![...d.dead].some((k) => k.length === 16));
   // the number of the second value also turns up inside the first one's bytes
   const x = defs.filter((e) => e.id === 'rpm' || e.id === 'throttle'); assert.deepEqual(decode('2248074600', bytes('62480746004600' + '0680')!, x).map((r) => [r.def.id, r.v]), [['rpm', 8960], ['throttle', 13]]);
   assert.deepEqual(decode('2248074600', bytes('7F2213')!, x), []);
+  // four in one: with known lengths nothing is mistaken for the next number; what is left out costs only itself
+  const q = '224807460043004205', ln = (k: string) => ({ '224807': 2, '224600': 2, '224300': 1, '224205': 2 })[k], a = bytes('62' + '48074600' + '46004300' + '4300BE' + '4205324D')!;
+  assert.deepEqual(split(q, a, ln).map((y) => y.b.slice(3)), [[0x46, 0], [0x43, 0], [0xbe], [0x32, 0x4d]]);
+  assert.deepEqual(split(q, bytes('62' + '48070640' + '4205324D')!, ln).map((y) => y.req), ['224807', '224205']);
+  // a late answer to another question brings no value, and no wrong length
+  assert.deepEqual(decode('224600', bytes('6248070640')!, x), []); const l0 = new Map(d.len); d.setDefs(defs, one); d.line('O,1,6F112,224600,6243000DAA580F90', () => 1); assert.deepEqual(d.len, l0);
+  const four = group(one, new Map([['6F112', 4]]), d.good, d.len); assert.ok(four.some((p) => p.req.length === 18) && four.length < two.length); assert.deepEqual(new Set(four.flatMap((p) => p.req.slice(2).match(/.{4}/g)!)), new Set(one.map((p) => p.req.slice(2))));
+  const fastest = four.find((p) => p.req.includes('4807'))!; assert.equal(fastest.ms, one.find((p) => p.req === '224807')!.ms); assert.ok(!fastest.req.includes('4408'), 'slow ones don\'t ride along with the quick ones');
+  const big = new Map(d.len); for (const k of big.keys()) big.set(k, 30); assert.ok(group(one, new Map([['6F112', 8]]), d.good, big).every((p) => (p.req.length - 2) / 4 <= 2), `no more than ${LONGEST} bytes`);
+  b.long = 24; d.now.clear(); run(four, 12); near(d.get('rpm'), 780, 5); near(d.get('coolant'), 94.5, 1e-6);
   assert.ok(mixedDefs({ ...o, chans: ['f30.boost'], pids: ['0C', '0D', '11'] }).some((e) => e.id === 'rpm') === false); assert.ok(mixedDefs({ ...o, chans: ['rpm', 'f30.boost'], pids: ['0C', '0D', '11'] }).some((e) => e.id === 'rpm' && e.tx === '0'));
 });
 test('BMW: standard questions only when its own stay unanswered', () => {
@@ -177,6 +187,18 @@ test('BMW: standard questions only when its own stay unanswered', () => {
   go(2, false, () => last); assert.equal(w.mixed, true, 'a short drop'); go(3, false, () => last); assert.equal(w.mixed, false, 'ignition off: try again');
   go(5, true, () => last); assert.equal(w.mixed, false); go(4, true, () => last); assert.equal(w.mixed, true);
   w.reset(); for (let i = 0; i < 5; i++) { go(4, true, () => NaN); go(1, false, () => NaN); } assert.equal(w.mixed, true, 'the board losing the car in between doesn\'t start it over');
+});
+
+test('BMW Z4: answers of a real one, warm and idling', () => {
+  const o = ownDefs({ profile: 'z4', chans: ['coolant', 'oil', 'iat', 'rpm'] }), v = (id: string, hex: string) => { const d = o.find((x) => x.id === id)!; return decode(d.req, bytes(hex)!, [d])[0]?.v; };
+  near(v('coolant', '6243000E33'), 90.35, 1e-6); near(v('oil', '6244080E4C'), 92.85, 1e-6); near(v('iat', '62580F9E'), 70.5, 1e-9); assert.equal(v('coolant', '6244080E4C'), undefined);
+});
+test('a lost answer and a refusal are told apart', () => {
+  const o = { profile: 'f30', chans: ['rpm', 'coolant'] }, defs = ownDefs(o), one = plan(defs, o), d = new CarData(); d.setDefs(defs, one);
+  d.line('O,1,6F112,224807,', () => 1); d.line('O,1,6F112,224807,,1200', () => 1); assert.deepEqual([d.misses.get('6F112/224807')!.n, d.misses.get('6F112/224807')!.refused], [2, false]);
+  d.line('O,1,6F112,224300,7F2231', () => 1); assert.ok(d.misses.get('6F112/224300')!.refused); d.line('O,1,6F112,224300,7F2221', () => 1); assert.ok(!d.misses.get('6F112/224300')!.refused);
+  let took = 0; d.onAnswer = (_, __, ___, t) => { took = t; }; d.line('O,1,6F112,224807,6248070640,203', () => 1); assert.equal(took, 20.3); assert.ok(!d.misses.has('6F112/224807')); near(d.get('rpm'), 800, 1e-9);
+  parseCar('# car fw=obd-1.2.0 state=ok bus=500/11 rate=46 items=6 cfg=ccbc1640 err=0 ecu=7E8 long=24', d.status); assert.equal(d.status.long, 24); parseCar('# car fw=obd-1.1.0 state=ok bus=500/11 rate=46 cfg=a err=0', d.status); assert.equal(d.status.long, 6);
 });
 
 test('BMW Z4: its own formulas where they differ from the 3 Series', () => {

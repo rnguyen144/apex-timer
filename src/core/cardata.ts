@@ -6,22 +6,28 @@ import { interp } from './trace.ts';
 export interface Channel { label: string; unit: string; digits: number; group?: string; t: number[]; v: number[] }
 export type Channels = Record<string, Channel>;
 
-export interface CarStatus { fw: string; /** nolink: board not heard; wait: no traffic on the car's bus; search: asking; ok: answers come in. */ state: 'nolink' | 'wait' | 'search' | 'ok'; bus: string; rate: number; cfg: string; at: number; errors: number }
+export interface CarStatus { fw: string; /** nolink: board not heard; wait: no traffic on the car's bus; search: asking; ok: answers come in. */ state: 'nolink' | 'wait' | 'search' | 'ok'; bus: string; rate: number; cfg: string; at: number; errors: number; /** Longest question the board can ask one of BMW's computers, bytes. */ long: number }
 const GAP = 6;             // s without a value: a hole in the line, not a straight stretch
 
 interface Hist { def: Def; t: number[]; v: number[] }
 
 export class CarData {
-  status: CarStatus = { fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0 };
+  status: CarStatus = { fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0, long: 6 };
   readonly now = new Map<string, { def: Def; v: number; at: number }>();
   readonly max = new Map<string, { hi: number; lo: number }>();
   /** Requests of the list that the car doesn't answer. */
   readonly dead = new Set<string>();
   /** Single questions that were answered, and when each computer last answered one of the maker's questions (ms). */
   readonly good = new Set<string>();
+  /** How many bytes each single question brings. */
+  readonly len = new Map<string, number>();
+  /** Requests that fail right now: refused, or how many times there was no answer, and when last (ms). */
+  readonly misses = new Map<string, { refused: boolean; n: number; at: number }>();
+  /** Values that came in during the last second; the same one under two names counts once. */
+  perSec = 0; private count = 0; private countFrom = 0; private twice = new Set<string>();
   readonly heard = new Map<string, number>();
   /** Raw answers to single questions, by tx/request. */
-  onAnswer: ((tx: string, req: string, b: number[] | null) => void) | null = null;
+  onAnswer: ((tx: string, req: string, b: number[] | null, took: number) => void) | null = null;
   private hist = new Map<string, Hist>();
   private keepFrom = Infinity;
   private defs: Def[] = [];
@@ -31,28 +37,39 @@ export class CarData {
     this.defs = defs; this.byReq.clear();
     for (const p of polls) this.byReq.set(`${p.tx}/${p.req}`, p.tx === '0' && p.req.startsWith('01') ? defs.filter((d) => d.len) : defs.filter((d) => d.tx === p.tx && singles(p.req).includes(d.req)));
     for (const id of [...this.now.keys()]) if (!defs.some((d) => d.id === id)) this.now.delete(id);
-    this.dead.clear();
+    this.dead.clear(); this.misses.clear();
+    this.twice = new Set(defs.filter((d) => !d.id.includes('.') && defs.some((x) => x.tx === d.tx && x.req === d.req && x.id.includes('.'))).map((d) => d.id));
   }
   get list() { return this.defs; }
   /** Values are coming in. */
   get on() { return this.status.state === 'ok' && Date.now() - this.status.at < 4000; }
   get linked() { return Date.now() - this.status.at < 4000; }
 
-  /** "O,t_us,tx,request,answer". time(): GPS time of a board clock reading, NaN while unknown. */
+  /** "O,t_us,tx,request,answer", from OBD firmware 1.2 on with how long it took, in tenths of a millisecond. time(): GPS time of a board clock reading, NaN while unknown. */
   line(l: string, time: (us: number) => number): boolean {
     const p = l.split(',');
     if (p[0] !== 'O' || p.length < 5) return false;
-    const [, us, tx, req, hex] = p, b = bytes(hex.trim()), key = `${tx}/${req}`;
+    const [, us, tx, req, hex, took] = p, b = bytes(hex.trim()), key = `${tx}/${req}`;
     if (!b) return false;
     const good = positive(req, b);
-    this.onAnswer?.(tx, req, b.length ? b : null);
+    this.onAnswer?.(tx, req, b.length ? b : null, took ? Number(took) / 10 : NaN);
     const defs = this.byReq.get(key);
     if (!defs) return true;
-    if (!good) { this.dead.add(key); return true; }
-    this.dead.delete(key); for (const q of singles(req)) { this.dead.delete(`${tx}/${q}`); this.good.add(`${tx}/${q}`); }
+    if (!good) {
+      const busy = b[2] === 0x21 || b[2] === 0x22;
+      this.dead.add(key); this.misses.set(key, { refused: b.length > 2 && !busy, n: (this.misses.get(key)?.n ?? 0) + 1, at: Date.now() });
+      return true;
+    }
+    const parts = singles(req);
+    // the answer to another question, too late: nothing learned from it
+    if (b[0] === 0x62 && b.length > 2 && !parts.some((q) => b[1] === parseInt(q.slice(2, 4), 16) && b[2] === parseInt(q.slice(4, 6), 16))) return true;
+    this.misses.delete(key);
+    if (parts.length === 1) this.len.set(key, b.length - req.length / 2);
+    this.dead.delete(key); for (const q of parts) { this.dead.delete(`${tx}/${q}`); this.good.add(`${tx}/${q}`); }
     const t = time(Number(us)), at = Date.now();
     if (tx !== '0') this.heard.set(tx, at);
-    for (const { def, v } of decode(req, b, defs)) this.put(def, v, t, at);
+    for (const { def, v } of decode(req, b, defs, (q) => this.len.get(`${tx}/${q}`))) { this.put(def, v, t, at); if (!this.twice.has(def.id)) this.count++; }
+    if (at - this.countFrom >= 1000) { this.perSec = at - this.countFrom < 4000 ? Math.round((this.count * 1000) / (at - this.countFrom)) : 0; this.count = 0; this.countFrom = at; }
     return true;
   }
   put(def: Def, v: number, t: number, at = Date.now()) {
@@ -82,7 +99,7 @@ export class CarData {
     return { t: h.t.slice(i), v: h.v.slice(i) };
   }
   resetPeaks() { this.max.clear(); }
-  clear() { this.now.clear(); this.max.clear(); this.hist.clear(); this.dead.clear(); this.good.clear(); this.heard.clear(); this.keepFrom = Infinity; this.status = { fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0 }; }
+  clear() { this.now.clear(); this.max.clear(); this.hist.clear(); this.dead.clear(); this.good.clear(); this.heard.clear(); this.keepFrom = Infinity; this.len.clear(); this.misses.clear(); this.perSec = this.count = 0; this.status = { fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0, long: 6 }; }
 
   /** The part between two moments, for a recording. Points that say nothing new are left out. */
   slice(t0: number, t1: number, minStep = 0): Channels | undefined {
@@ -112,6 +129,6 @@ export function chAt(c: { t: readonly number[]; v: readonly number[] }, t: numbe
 /** "# car fw=1.0.0 state=ok bus=500/11 rate=38 cfg=ab12cd34 err=0" */
 export function parseCar(line: string, st: CarStatus) {
   const kv = (k: string) => new RegExp(`\\b${k}=(\\S+)`).exec(line)?.[1] ?? '';
-  st.fw = kv('fw'); st.bus = kv('bus'); st.rate = Number(kv('rate')) || 0; st.cfg = kv('cfg'); st.errors = Number(kv('err')) || 0; st.at = Date.now();
+  st.fw = kv('fw'); st.bus = kv('bus'); st.rate = Number(kv('rate')) || 0; st.cfg = kv('cfg'); st.errors = Number(kv('err')) || 0; st.long = Number(kv('long')) || 6; st.at = Date.now();
   const s = kv('state'); st.state = s === 'ok' || s === 'wait' || s === 'search' ? s : 'search';
 }

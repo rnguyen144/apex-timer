@@ -2,7 +2,7 @@
 // It runs whatever screen is open; screens read it several times a second.
 import * as Speech from 'expo-speech';
 import { OwnFirst } from './core/ownfirst';
-import { isBmw, mixedDefs, ownDefs, pairUp, type Poll } from './core/obd';
+import { group, isBmw, LONGEST, mixedDefs, ownDefs, singles, split, type Poll } from './core/obd';
 import { broadcast, bytes, chosen, decode, fromCar, toCar, defsFor, dtcs, plan, pollText, sum, supported, vinOf, own, type CarObd, type Def } from './core/obd';
 import { CarData, parseCar } from './core/cardata';
 import { MAPACHE, MAPACHE_POLLS } from './core/mapache';
@@ -111,7 +111,7 @@ class Engine {
     log.add('source', kind);
     this.fixedCar = kind === 'mapache';
     if (kind === 'board' || kind === 'phone' || kind === 'mapache') { if (db.settings.source !== kind) db.set({ source: kind }); }
-    this.car.clear(); this.cam.clear(); this.base.clear(); this.base.setDefs([...BASE], []); this.carKey = ''; this.scanned = ''; this.own.reset(); this.duo.clear(); this.tried.clear(); this.lead = []; this.setCar();
+    this.car.clear(); this.cam.clear(); this.base.clear(); this.base.setDefs([...BASE], []); this.carKey = ''; this.scanned = ''; this.own.reset(); this.size.clear(); this.tried.clear(); this.ones = []; this.lead = []; this.setCar();
     this.det.reset();
     this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.last = null; this.wallOff = NaN; this.live = [];
     this.dropImu();
@@ -267,13 +267,13 @@ class Engine {
 
   // ---- car: the board asks, the app says what
   private setCar() {
-    const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single, o?.std, db.settings.poll, this.ownOnly, this.own.mixed, [...this.duo]]);
+    const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single, o?.std, db.settings.poll, this.ownOnly, this.own.mixed, [...this.size]]);
     if (key === this.carKey) return;
     this.carKey = key;
     if (this.fixedCar) { this.car.setDefs(MAPACHE, MAPACHE_POLLS); return; }
     const hz = db.settings.poll;
     if (this.ownOnly) {
-      const defs = ownDefs(o), polls = this.polls = pairUp(plan(defs, o, hz), this.duo, this.car.good);
+      const defs = ownDefs(o), polls = this.polls = group((this.ones = plan(defs, o, hz)), this.size, this.car.good, this.car.len);
       this.car.setDefs(defs, polls); this.std = o?.std ?? broadcast(''); this.carText = pollText(polls); this.carSent = 0;
       return;
     }
@@ -290,26 +290,53 @@ class Engine {
   polls: Poll[] = [];
   get bmw() { return !this.fixedCar && isBmw(db.car.obd?.profile); }
   get ownOnly() { return this.bmw && !this.own.mixed; }
-  /** Computers that take two questions in one, and those that were tried. */
-  private duo = new Set<string>(); private tried = new Set<string>(); private trying = false;
+  /** How many questions each computer gets in one, and up to how many that was tried out (Infinity: no more than that works). */
+  private size = new Map<string, number>(); private tried = new Map<string, number>(); private trying = false;
+  /** The questions one by one, before they are put together. */
+  private ones: Poll[] = [];
   private bmwStep() {
     const was = this.own.mixed;
     this.own.step(Date.now(), this.car.status.state === 'ok', this.car.heard.get('6F112') ?? NaN);
     // answers, but refuses the question for rpm: then the standard ones are needed after all
     if (this.ownOnly && Date.now() - (this.car.heard.get('6F112') ?? 0) < 3000 && this.polls.some((p) => p.req === '224807') && this.car.dead.has('6F112/224807')) this.own.mixed = true;
     if (this.own.mixed !== was) { log.add('car', this.own.mixed ? 'engine computer silent: standard questions' : 'asking BMW\'s own questions only'); this.setCar(); }
-    for (const p of this.polls) if (p.req.length === 10 && this.duo.has(p.tx) && this.car.dead.has(`${p.tx}/${p.req}`)) { this.duo.delete(p.tx); log.add('car', `${p.tx} no longer takes two at once`); this.setCar(); break; }
-    if (this.ownOnly && this.car.on && !this.trying) void this.tryTwo();
+    for (const p of this.polls) {
+      const n = singles(p.req).length, m = this.car.misses.get(`${p.tx}/${p.req}`);
+      // refused, or silent time after time while the same computer answers others. One lost answer is no reason: cars have short breaks.
+      if (n < 2 || !m || !(m.refused || (m.n >= 3 && (this.car.heard.get(p.tx) ?? 0) > m.at))) continue;
+      this.size.set(p.tx, n - 1); this.tried.set(p.tx, Infinity);
+      log.add('car', `${p.tx} doesn't take ${p.req} (${m.refused ? 'refused' : 'silent'}): ${n - 1} at once`); this.setCar(); break;
+    }
+    if (this.ownOnly && this.car.on && !this.trying) void this.tune();
   }
-  private async tryTwo() {
+  /** Try out how many questions in one bring the most values a second, for each computer. */
+  private async tune() {
     for (const tx of this.car.heard.keys()) {
-      const a = this.polls.filter((p) => p.tx === tx && p.req.length === 6 && this.car.good.has(`${tx}/${p.req}`));
-      if (this.tried.has(tx) || a.length < 2) continue;
-      this.trying = true; this.tried.add(tx);
-      const req = a[0].req + a[1].req.slice(2), b = await this.ask(tx, a[0].rx, req), n = b ? new Set(decode(req, b, this.car.list).map((x) => x.def.req)).size : 0;
-      log.add('car', `two at once ${tx} ${req}: ${b ? b.map((x) => x.toString(16).padStart(2, '0')).join('') : 'no answer'} ${n}`);
-      // wait until every question had its turn, so that the list is changed once
-      if (n === 2) { await new Promise((r) => setTimeout(r, 3000)); this.duo.add(tx); this.setCar(); }
+      const mine = this.ones.filter((p) => p.tx === tx && /^22.{4}$/.test(p.req)), key = (p: Poll) => `${tx}/${p.req}`, list = mine.filter((p) => this.car.good.has(key(p)));
+      if (!mine.every((p) => this.car.good.has(key(p)) || this.car.dead.has(key(p)))) continue;         // not before each had its turn
+      const top = Math.min(list.length, Math.floor((this.car.status.long - 1) / 2)), steps = [1, 2, 3, 4, 6, 8, 11].filter((n) => n <= top);
+      if (steps.length < 2 || (this.tried.get(tx) ?? 0) >= steps[steps.length - 1]) continue;
+      this.trying = true; this.tried.set(tx, steps[steps.length - 1]);
+      let best = 1, speed = 0; const said: string[] = [], source = this.source;
+      for (const n of steps) {
+        const part = list.slice(0, n), req = '22' + part.map((p) => p.req.slice(2)).join(''), ms: number[] = [];
+        if (n > 2 && part.reduce((s, p) => s + 2 + (this.car.len.get(key(p)) ?? 2), 1) > LONGEST) break;
+        let no = '';
+        for (let k = 0; k < 7 && ms.length < 5; k++) {
+          const [b, took] = await this.askTimed(tx, mine[0].rx, req);
+          if (this.source !== source) { this.trying = false; return; }
+          if (b && split(req, b, (q) => this.car.len.get(`${tx}/${q}`)).length === n) ms.push(took);
+          else { no = b ? b.slice(0, 3).map((x) => x.toString(16).padStart(2, '0')).join('') : 'silent'; if (b?.[0] === 0x7f && b[2] !== 0x21 && b[2] !== 0x22) break; }
+        }
+        if (ms.length < 3) { said.push(`${n}: ${no}`); this.tried.set(tx, Infinity); break; }
+        ms.sort((a, b) => a - b);
+        // the board's firmware 1.1 doesn't say how long it took; two in one took as long as one in every car seen
+        const mid = Number.isFinite(ms[0]) ? ms[ms.length >> 1] : 20, v = n / mid;
+        said.push(`${n}: ${mid} ms`);
+        if (v > speed * 1.1) { best = n; speed = v; }
+      }
+      log.add('car', `at once ${tx} ${said.join(', ')} -> ${best}`);
+      if (best !== (this.size.get(tx) ?? 1)) { this.size.set(tx, best); this.setCar(); }
       this.trying = false;
       return;
     }
@@ -333,12 +360,14 @@ class Engine {
   /** Times a second the old board's values really arrive; 0 when it sends them by itself. */
   get pageHz() { return this.source instanceof MapacheSource ? this.source.hz : 0; }
   /** One question to the car; null = no answer. */
-  async ask(tx: string, rx: string, req: string, ms = 1800): Promise<number[] | null> {
+  async ask(tx: string, rx: string, req: string, ms = 1800): Promise<number[] | null> { return (await this.askTimed(tx, rx, req, ms))[0]; }
+  /** The same, and how long the car took, ms; NaN when the board doesn't say. */
+  private async askTimed(tx: string, rx: string, req: string, ms = 1800): Promise<[number[] | null, number]> {
     const s = this.source;
-    if (!s || !this.car.linked || this.fixedCar) return null;
+    if (!s || !this.car.linked || this.fixedCar) return [null, NaN];
     return new Promise((done) => {
-      const end = (b: number[] | null) => { clearTimeout(t); if (this.car.onAnswer === on) this.car.onAnswer = null; done(b); }, t = setTimeout(() => end(null), ms);
-      const on = (x: string, q: string, b: number[] | null) => { if (x === tx && q === req) end(b); };
+      const end = (b: number[] | null, took = NaN) => { clearTimeout(t); if (this.car.onAnswer === on) this.car.onAnswer = null; done([b, took]); }, t = setTimeout(() => end(null), ms);
+      const on = (x: string, q: string, b: number[] | null, took: number) => { if (x === tx && q === req) end(b, took); };
       this.car.onAnswer = on;
       s.send(`XQ${toCar(`${tx},${rx},`, this.std)}${req}\n`);
     });

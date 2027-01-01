@@ -31,7 +31,7 @@ export function CarDataScreen() {
   const [head, sub] = e.fixedCar ? !c.linked ? ['Looking for the Mapache board', 'Join its Wi-Fi network "Mapache" and plug the board into the car.'] : s.state !== 'ok' ? ['Looking for the engine computer', 'The ignition has to be on. It tries again every few seconds.'] : [`${s.rate} answers a second`, `${OLD_ONLY} So do fault codes.`]
     : !c.linked ? ['The OBD board isn\'t connected', 'Flash XIAO-C6-Apex-OBD onto the OBD board and plug it into the car. It finds the GPS board by itself; that one needs firmware 1.4 or newer.']
     : s.state === 'wait' ? ['Linked. The car is asleep', 'Switch the ignition on.'] : s.state === 'search' ? ['Looking for the engine computer', 'It takes a few seconds. The ignition has to be on.']
-    : [`${s.rate} answers a second`, `${polls.length} requests bring ${e.bmw ? c.list.length : on.length} values. Fewer values come more often.`];
+    : [`${c.perSec} values a second`, `${s.rate} answers a second; ${polls.length} questions bring ${e.bmw ? c.list.length : on.length} values. Fewer values come more often.`];
   return (
     <Page>
       <Card title={car.name}>
@@ -55,7 +55,8 @@ export function CarDataScreen() {
       <Card title="Kind of car">
         {e.fixedCar ? <Text style={[T.dim, { marginBottom: 8 }]}>Saved for later: the old firmware on this OBD board can't read these values. They start working once it has the Apex firmware.</Text> : null}
         {PROFILES.map((p) => <Item key={p.id} title={p.name} sub={p.note} mark={(o?.profile ?? '') === p.id ? C.accent : C.line} right={(o?.profile ?? '') === p.id ? 'In use' : undefined} onPress={() => e.saveObd({ profile: p.id, chans: undefined })} />)}
-        {isBmw(o?.profile) && /^obd-1\.0/.test(s.fw) ? <Text style={{ color: C.warn }}>The OBD board has firmware 1.0, which can't ask a BMW's computers. Flash 1.1.</Text> : null}
+        {isBmw(o?.profile) && /^obd-1\.0/.test(s.fw) ? <Text style={{ color: C.warn }}>The OBD board has firmware 1.0, which can't ask a BMW's computers. Flash 1.2.</Text> : null}
+        {isBmw(o?.profile) && /^obd-1\.1/.test(s.fw) ? <Text style={T.dim}>The OBD board has firmware 1.1. With 1.2 it asks several of the car's computers at the same time, so values come more often.</Text> : null}
       </Card>
       {e.fixedCar ? null : <>
       {groups.map((g) => <Card key={g} title={g}>{all.filter((d) => d.group === g).map((d) => { const use = ids.includes(d.id), dead = use && !e.fixedCar && c.dead.has(`${d.tx}/${d.req}`); return <Toggle key={d.id} label={d.label} sub={!use ? undefined : e.ownOnly && d.tx === '0' && !hasTwin(o?.profile, d.id) ? 'Not available together with BMW\'s own values' : dead ? 'The car doesn\'t answer this' : c.on && Number.isFinite(c.get(d.id)) ? `${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}` : undefined} value={use} onChange={() => flip(d)} />; })}</Card>)}

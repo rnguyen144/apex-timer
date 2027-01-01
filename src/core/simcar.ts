@@ -53,13 +53,18 @@ export class SimObd {
   shy = false;
   /** Like the 2016 328i GT: a standard question makes the engine computer deaf to BMW's own until the ignition has been off. */
   bmw = false; deaf = false; duo = true;
+  /** Questions it takes in one, at most, and firmware 1.2: longer questions, and it says how long they took. */
+  most = 99; long = 0;
+  /** Nobody answers just now. */
+  mute = false;
   private reply(tx: string, req: string): string {
+    if (this.mute) return '';
     if (this.bmw && tx === '7DF') this.deaf = true;
     if (this.bmw && tx === '6F112' && /^22/.test(req)) {
       const own: Record<string, () => string> = { '4807': () => hex(w16(this.car.rpm * 2)), '4600': () => hex(w16(this.car.throttle * 128)), '4205': () => '324D', '58BA': () => '01F4', '4408': () => '03AC', '4300': () => 'BE', '5853': () => hex(w16(14200)), '4AB1': () => '0000' };
       const dids = req.slice(2).match(/.{4}/g) ?? [];
       if (this.deaf) return '';
-      return dids.every((d) => own[d]) && (this.duo || dids.length < 2) ? '62' + dids.map((d) => d + own[d]()).join('') : '7F2231';
+      return dids.every((d) => own[d]) && (this.duo || dids.length < 2) && dids.length <= this.most ? '62' + dids.map((d) => d + own[d]()).join('') : '7F2231';
     }
     return (this.shy || this.bmw) && (tx === '0' || tx === '7E0') ? '' : this.car.answer(tx, req);
   }
@@ -84,9 +89,9 @@ export class SimObd {
       if (q) [tx, , req] = q.split(',');
       else { const p = this.polls.filter((x) => x.due <= at).sort((x, y) => x.due - y.due)[0]; if (!p) continue; p.due = at + Math.max(0.001, p.ms / 1000); tx = p.tx; req = p.req; }
       this.n++;
-      out.push(`O,${us(at)},${tx},${req},${this.reply(tx, req)}`);
+      out.push(`O,${us(at)},${tx},${req},${this.reply(tx, req)}${this.long ? `,${200 + 5 * req.length}` : ''}`);
     }
-    if (t - this.stat >= 1) { out.push(`# car fw=sim state=ok bus=500/11 rate=${Math.round(this.n / (t - this.stat))} cfg=${this.cfg} err=0`); this.stat = t; this.n = 0; }
+    if (t - this.stat >= 1) { out.push(`# car fw=sim state=ok bus=500/11 rate=${Math.round(this.n / (t - this.stat))} cfg=${this.cfg} err=0${this.long ? ` long=${this.long}` : ''}`); this.stat = t; this.n = 0; }
     return out;
   }
 }
