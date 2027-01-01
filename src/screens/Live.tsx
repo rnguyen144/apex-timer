@@ -5,11 +5,11 @@ import { engine } from '../engine';
 import { db } from '../io/db';
 import { alarm } from '../core/live';
 import { shown, type Def } from '../core/obd';
-import { Btn, C, Card, num, Page, Row, SERIES, T, useLow, useNav, useTick } from '../ui/kit';
+import { Btn, C, Card, Item, num, Page, Row, SERIES, T, useLow, useNav, useTick } from '../ui/kit';
 import { Chart } from '../ui/Chart';
 import { PickChannels } from '../ui/DataView';
 import { S, SU, useDb } from '../ui/parts';
-import { CarDataScreen, FaultsScreen } from './CarData';
+import { CarDataScreen, FaultsScreen, OLD_ONLY } from './CarData';
 import { CameraScreen } from './Video';
 import { GoProBtn } from './GoPro';
 
@@ -23,7 +23,8 @@ export function LiveScreen() {
   if (!e.source) return <Welcome />;
   const defs = e.liveDefs, dash = e.dash.map((id) => defs.find((d) => d.id === id)).filter((d) => !!d), rpm = e.rpm, gear = e.value('gear'), f = defs.find((d) => d.id === focus) ?? defs[0];
   const hist = e.tail(f.id, 30), s = sh(f), end = hist.t[hist.t.length - 1] ?? 0, live = e.fresh;
-  const edit = () => nav.push('Gauges', <PickChannels title="Gauges, in this order" all={defs.map((d) => ({ ...d, t: [], v: [] }))} get={() => e.dash} set={(x) => db.set({ dash: x })} reset={() => db.set({ dash: [] })} />);
+  const edit = () => nav.push('Gauges', <PickChannels title="Gauges, in this order" all={defs.map((d) => ({ ...d, t: [], v: [] }))} get={() => e.dash} set={(x) => db.set({ dash: x })} reset={() => db.set({ dash: [] })} note={e.fixedCar ? OLD_ONLY : undefined} />);
+  const rest = e.car.list.filter((d) => !e.dash.includes(d.id) && Number.isFinite(e.value(d.id)));
   return (
     <Page>
       {low && Number.isFinite(rpm) ? <Rpm rpm={rpm} /> : null}
@@ -58,6 +59,9 @@ export function LiveScreen() {
       <Card>
         <Chart title={`${f.label}, last 30 s`} lines={[{ label: f.label, color: SERIES[0], x: hist.t.map((t) => t - end), y: hist.v.map((v) => v * s.k + s.o) }]} unit={s.unit} digits={s.digits} xUnit="s" height={150} win={[-30, 0]} />
       </Card>
+      {rest.length ? <Card title="Also from the car" right={<Btn small title="Add all" onPress={() => db.set({ dash: [...e.dash, ...rest.map((d) => d.id)] })} />}>
+        {rest.map((d) => <Item key={d.id} title={d.label} right={`${showValue(d, e.value(d.id))} ${sh(d).unit}`} onPress={() => setFocus(d.id)} />)}
+      </Card> : null}
       <Card title="Grip"><LiveG /></Card>
       {!e.car.linked && e.source.kind === 'board' ? <Card title="Engine data">
         <Text style={[T.dim, { marginBottom: 10 }]}>Plug the OBD board into the car and it joins by itself: engine speed, throttle, temperatures and more, on every chart.</Text>

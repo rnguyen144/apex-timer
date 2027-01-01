@@ -23,6 +23,8 @@ export interface Settings {
   mount: MountState | null; latency: number;
   /** Where the board last had a good fix. */
   place: { lat: number; lon: number; at: number } | null;
+  /** How often to read the car's quick values, times a second; 0 = as often as possible. Unset: as often as possible, 10 with the old firmware. */
+  poll?: number;
   /** What to connect to when the app opens. */
   source: 'board' | 'phone' | 'mapache' | '';
   /** GoPro: when to film by itself, and whether to stay connected all the time. */

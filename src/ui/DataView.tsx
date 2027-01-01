@@ -182,7 +182,7 @@ function Dyno({ samples, ch, weightKg, gears }: { samples: Sample[]; ch?: Channe
 
 function groups(all: Ch[]) { const g = new Map<string, Ch[]>(); for (const c of all) g.set(c.group, [...(g.get(c.group) ?? []), c]); return [...g]; }
 /** Choose several channels, in the order tapped. */
-export function PickChannels({ title, all, get, set, reset }: { title: string; all: Ch[]; get: () => string[]; set: (ids: string[]) => void; reset?: () => void }) {
+export function PickChannels({ title, all, get, set, reset, note }: { note?: string; title: string; all: Ch[]; get: () => string[]; set: (ids: string[]) => void; reset?: () => void }) {
   useDb();
   const [q, setQ] = useState(''), sel = get(), find = all.filter((c) => c.label.toLowerCase().includes(q.toLowerCase())), nm = (id: string) => all.find((c) => c.id === id)?.label ?? id;
   const flip = (id: string) => { const n = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]; if (n.length) set(n); };
@@ -191,8 +191,9 @@ export function PickChannels({ title, all, get, set, reset }: { title: string; a
       <Card title={title} right={reset ? <Btn small title="Back to normal" onPress={reset} /> : null}>
         {sel.map((id, i) => <Item key={id} title={nm(id)} mark={C.accent} right={<Row><Btn small title="Up" disabled={!i} onPress={() => { const n = [...sel]; [n[i - 1], n[i]] = [n[i], n[i - 1]]; set(n); }} /><Btn small title="Remove" disabled={sel.length < 2} onPress={() => flip(id)} /></Row>} />)}
       </Card>
+      {note ? <Text style={[T.dim, { marginBottom: 12 }]}>{note}</Text> : null}
       <Field label="Find" value={q} onChange={setQ} placeholder="rpm, temperature, slip ..." />
-      {groups(find).map(([g, list]) => <Card key={g} title={g}><Row>{list.map((c) => <Chip key={c.id} text={c.label} on={sel.includes(c.id)} onPress={() => flip(c.id)} />)}</Row></Card>)}
+      {groups(find).map(([g, list]) => <Card key={g} title={g} right={list.every((c) => sel.includes(c.id)) ? null : <Btn small title="Add all" onPress={() => set([...sel, ...list.map((c) => c.id).filter((id) => !sel.includes(id))])} />}><Row>{list.map((c) => <Chip key={c.id} text={c.label} on={sel.includes(c.id)} onPress={() => flip(c.id)} />)}</Row></Card>)}
       {!find.length ? <Empty text="Nothing by that name." /> : null}
     </Page>
   );

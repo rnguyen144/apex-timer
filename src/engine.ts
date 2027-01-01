@@ -116,7 +116,7 @@ class Engine {
     this.nav.latency = db.settings.latency;
     void orbits.refresh();
     const on = (s: Sample, us?: number) => this.onSample(s, us);
-    this.source = kind === 'board' ? new BoardSource(db.settings.url, on, (us, a, g) => this.onImu(us, a, g), (l) => this.onCar(l), () => { void this.aid(); }) : kind === 'phone' ? new PhoneSource(on) : kind === 'mapache' ? new MapacheSource(on, (l) => this.onCar(l)) : new DemoSource(kind, on, (l) => this.onCar(l));
+    this.source = kind === 'board' ? new BoardSource(db.settings.url, on, (us, a, g) => this.onImu(us, a, g), (l) => this.onCar(l), () => { void this.aid(); }) : kind === 'phone' ? new PhoneSource(on) : kind === 'mapache' ? new MapacheSource(on, (l) => this.onCar(l), () => this.pollHz) : new DemoSource(kind, on, (l) => this.onCar(l));
     if (kind === 'demo-lap' && !db.tracks.some((t) => t.id === 'demo')) db.saveTrack(simLaps({ pace: [1] }).track);
     if (kind === 'demo-lap') db.set({ trackId: 'demo' });
   }
@@ -265,14 +265,14 @@ class Engine {
 
   // ---- car: the board asks, the app says what
   private setCar() {
-    const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single]);
+    const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single, db.settings.poll]);
     if (key === this.carKey) return;
     this.carKey = key;
     if (this.fixedCar) { this.car.setDefs(MAPACHE, MAPACHE_POLLS); return; }
-    const defs = chosen(o), polls = plan(defs, o);
+    const defs = chosen(o), hz = db.settings.poll, polls = plan(defs, o, hz);
     this.car.setDefs(defs, polls);
     // before the car has said what it supports, ask only for what practically every car has
-    this.carText = pollText(o?.pids ? polls : plan(defs.filter((d) => ['rpm', 'throttle', 'coolant', 'iat'].includes(d.id) || d.tx !== '0'), o));
+    this.carText = pollText(o?.pids ? polls : plan(defs.filter((d) => ['rpm', 'throttle', 'coolant', 'iat'].includes(d.id) || d.tx !== '0'), o, hz));
     this.carSent = 0;
   }
   private carTime = (us: number) => (this.fixedCar || this.source?.kind.startsWith('demo') ? us / 1e6 : this.clock.ok ? this.clock.at(us, this.nav.latency) : NaN);
@@ -286,6 +286,11 @@ class Engine {
     if (this.car.status.cfg !== want && now - this.carSent > 2500) { this.carSent = now; this.source?.send(`XP${want};${this.carText}\n`); }
     if (this.car.status.state === 'ok' && !db.car.obd?.pids && this.scanned !== db.car.id && !this.scanning) { this.scanned = db.car.id; void this.scan(); }
   }
+  /** How often to read the car, times a second; 0 = as often as possible. */
+  get pollHz() { return db.settings.poll ?? (this.fixedCar ? 10 : 0); }
+  setPoll(hz: number) { db.set({ poll: hz }); }
+  /** Times a second the old board's values really arrive; 0 when it sends them by itself. */
+  get pageHz() { return this.source instanceof MapacheSource ? this.source.hz : 0; }
   /** One question to the car; null = no answer. */
   async ask(tx: string, rx: string, req: string, ms = 1800): Promise<number[] | null> {
     const s = this.source;

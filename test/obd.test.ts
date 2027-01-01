@@ -129,3 +129,10 @@ test('the older Mapache firmware without a stream: its status page', () => {
   for (const x of ['', '<html>', '{}', 'null', '[]']) assert.equal(statLines(x, T0), null, x);
   assert.equal(hostFor('192.168.4.2'), '192.168.4.1'); assert.equal(hostFor('10.0.0.7'), '10.0.0.1'); for (const x of ['169.254.3.4', '0.0.0.0', '127.0.0.1', '192.168.4.1', 'oops']) assert.equal(hostFor(x), '', x);
 });
+
+test('the chosen polling rate caps the quick values only', () => {
+  const d = chosen({ pids: ['0C', '0D', '11', '0B', '05', '0E'] }), ms = (hz?: number) => plan(d, undefined, hz).map((x) => x.ms);
+  assert.deepEqual(ms(0), ms()); assert.equal(Math.min(...ms()), 0);
+  assert.equal(Math.min(...ms(10)), 100); assert.equal(Math.max(...ms(10)), 2000); assert.ok(ms(2).every((x) => x >= 500));
+  assert.deepEqual(plan(d, undefined, 5).map((x) => x.req), plan(d).map((x) => x.req));
+});

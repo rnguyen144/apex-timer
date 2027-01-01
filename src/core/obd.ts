@@ -180,7 +180,7 @@ export function chosen(o: CarObd | undefined): Def[] {
 // ---- the list the board polls
 export interface Poll { tx: string; rx: string; req: string; ms: number }
 /** The fewest requests that bring all these values. Until the car has said what it supports, only a few common ones. */
-export function plan(defs: Def[], o?: CarObd): Poll[] {
+export function plan(defs: Def[], o?: CarObd, hz = 0): Poll[] {
   const out: Poll[] = [], per = o?.single ? 1 : 6;
   const std = defs.filter((d) => d.req.startsWith('01') && d.tx === '0' && d.len);
   for (const rate of ['fast', 'mid', 'slow'] as const) {
@@ -192,6 +192,8 @@ export function plan(defs: Def[], o?: CarObd): Poll[] {
     const have = out.find((x) => x.tx === d.tx && x.rx === d.rx && x.req === d.req);
     if (have) have.ms = Math.min(have.ms, PERIOD[d.rate]); else out.push({ tx: d.tx, rx: d.rx, req: d.req, ms: PERIOD[d.rate] });
   }
+  // not more often than asked for; 0 = as fast as the car answers
+  if (hz > 0) for (const p of out) p.ms = Math.max(p.ms, Math.round(1000 / hz));
   return out;
 }
 export const pollText = (p: Poll[]) => p.map((x) => `${x.tx},${x.rx},${x.req},${x.ms}`).join(';');

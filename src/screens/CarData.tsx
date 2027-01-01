@@ -10,13 +10,17 @@ import { useDb } from '../ui/parts';
 import { showValue } from './Live';
 import { shown } from '../core/obd';
 
+/** The old firmware's limit, in words. */
+export const OLD_ONLY = 'The OBD board\'s old firmware reads seven values: rpm, speed, throttle, engine load, coolant, intake air and manifold pressure. BMW, Porsche and other values need the Apex firmware on it.';
+const RATES: [number, string][] = [[2, '2'], [5, '5'], [10, '10'], [20, '20'], [0, 'Fastest']];
+
 export function CarDataScreen() {
   useTick(3); useDb();
   const nav = useNav(), e = engine, c = e.car, s = c.status, car = db.car, o = car.obd, [busy, setBusy] = useState(false);
-  const all = e.allDefs, on = chosen(o), ids = on.map((d) => d.id), polls = plan(on, o), groups = [...new Set(all.map((d) => d.group))];
+  const all = e.allDefs, on = chosen(o), ids = on.map((d) => d.id), polls = plan(on, o, db.settings.poll), groups = [...new Set(all.map((d) => d.group))];
   const set = (x: string[]) => e.saveObd({ chans: x }), flip = (d: Def) => set(ids.includes(d.id) ? ids.filter((x) => x !== d.id) : [...ids, d.id]);
   const scan = async () => { setBusy(true); const m = await e.scan(); setBusy(false); if (m) say('Not done', m); };
-  const [head, sub] = e.fixedCar ? !c.linked ? ['Looking for the Mapache board', 'Join its Wi-Fi network "Mapache" and plug the board into the car.'] : s.state !== 'ok' ? ['Looking for the engine computer', 'The ignition has to be on. It tries again every few seconds.'] : [`${s.rate} answers a second`, 'The old firmware reads seven standard values. What is chosen below, the maker\'s own values and fault codes need the Apex firmware on the OBD board.']
+  const [head, sub] = e.fixedCar ? !c.linked ? ['Looking for the Mapache board', 'Join its Wi-Fi network "Mapache" and plug the board into the car.'] : s.state !== 'ok' ? ['Looking for the engine computer', 'The ignition has to be on. It tries again every few seconds.'] : [`${s.rate} answers a second`, `${OLD_ONLY} So do fault codes.`]
     : !c.linked ? ['The OBD board isn\'t connected', 'Flash XIAO-C6-Apex-OBD onto the OBD board and plug it into the car. It finds the GPS board by itself; that one needs firmware 1.4 or newer.']
     : s.state === 'wait' ? ['Linked. The car is asleep', 'Switch the ignition on.'] : s.state === 'search' ? ['Looking for the engine computer', 'It takes a few seconds. The ignition has to be on.']
     : [`${s.rate} answers a second`, `${polls.length} requests bring ${on.length} values. Fewer values come more often.`];
@@ -32,6 +36,13 @@ export function CarDataScreen() {
         {o?.pids ? <Text style={[T.dim, { marginTop: 10 }]}>{all.filter((d) => d.tx === '0' && d.req.startsWith('01')).length} standard values found{o.vin ? `. VIN ${o.vin}` : ''}{o.gears ? `. ${o.gears.length} gears learned` : ''}</Text> : null}
         {o?.gears ? <Btn small title="Learn the gears again" style={{ alignSelf: 'flex-start', marginTop: 8 }} onPress={() => e.saveObd({ gears: undefined })} /> : null}
       </Card>
+      <Card title="Readings a second">
+        <Seg items={RATES} value={e.pollHz} onChange={(hz) => e.setPoll(hz)} />
+        <Text style={[T.dim, { marginTop: 8 }]}>{!e.fixedCar ? 'The most often each quick value is asked for. Temperatures and the like always come more slowly. With many values chosen the car may not keep up.'
+          : e.pageHz ? `Now ${e.pageHz.toFixed(1)} a second. This is how often the app fetches from the board; how fast the board asks the car is fixed in its old firmware.`
+          : 'How often the app fetches from the board. Firmware that sends by itself ignores this.'}</Text>
+      </Card>
+      {e.fixedCar ? <Card title="Values">{c.list.map((d) => <Item key={d.id} title={d.label} right={`${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}`} />)}</Card> : <>
       <Card title="Kind of car">
         {PROFILES.map((p) => <Item key={p.id} title={p.name} sub={p.note} mark={(o?.profile ?? '') === p.id ? C.accent : C.line} right={(o?.profile ?? '') === p.id ? 'In use' : undefined} onPress={() => e.saveObd({ profile: p.id, chans: undefined })} />)}
         {o?.profile === 'f30' && /^obd-1\.0/.test(s.fw) ? <Text style={{ color: C.warn }}>The OBD board has firmware 1.0, which can't ask a BMW's computers. Flash 1.1.</Text> : null}
@@ -45,6 +56,7 @@ export function CarDataScreen() {
         {(o?.custom ?? []).map((x) => <Item key={x.id} title={x.label} sub={`${x.tx === '0' ? 'Engine' : x.tx} ${x.req}`} right="›" onPress={() => nav.push('Value', <CustomScreen c={x} />)} />)}
         <Text style={T.dim}>For anything your car knows that isn't listed, if you have the request and the formula, for example from a forum or a decode of the maker's tester.</Text>
       </Card>
+      </>}
     </Page>
   );
 }

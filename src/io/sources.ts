@@ -113,7 +113,9 @@ export class MapacheSource implements Source {
   kind = 'mapache' as const; name = 'Mapache OBD board and phone GPS'; status = newStatus();
   private phone: PhoneSource; private board!: BoardSource; private host = ''; private stopped = false;
   private pageAt = 0; private why = ''; private looked = 0;
-  constructor(onSample: OnSample, private onCar: OnCar) {
+  private reads: number[] = [];
+  /** rate(): how often to read the status page, times a second; 0 = as often as it answers. */
+  constructor(onSample: OnSample, private onCar: OnCar, private rate: () => number) {
     this.phone = new PhoneSource(onSample);
     this.use('192.168.4.1');
     void this.pages();
@@ -125,19 +127,22 @@ export class MapacheSource implements Source {
     this.board.wants = (l) => 'OS#'.includes(l[0]);         // not its motion sensors: hundreds of lines a second
     this.board.onLine = (l) => { const x = link.feed(l, Date.now()); if (x) this.onCar(x); };
   }
+  /** How often the page was really read over the last seconds. */
+  get hz() { const r = this.reads, n = r.length; return n > 2 && Date.now() - r[n - 1] < 3000 ? ((n - 1) * 1000) / (r[n - 1] - r[0]) : 0; }
   private async pages() {
     let link = new MapacheLink(), logged = 0;
     while (!this.stopped) {
       if (this.board.state === 'open') { await wait(1000); continue; }
-      const r = await grab(`http://${this.host}/stats`, 3000), now = Date.now(), lines = r.text === undefined ? null : statLines(r.text, now);
+      const t0 = Date.now(), r = await grab(`http://${this.host}/stats`, 3000), now = Date.now(), lines = r.text === undefined ? null : statLines(r.text, now);
       if (this.stopped) return;
       if (lines && (this.board.state as string) !== 'open') {
         if (now - this.pageAt > 5000) { link = new MapacheLink(); log.add('net', `reading http://${this.host}/stats`); }
-        this.pageAt = now;
+        this.pageAt = now; this.reads = [...this.reads.filter((t) => now - t < 3000), now];
         if (now - logged > 1000) { logged = now; log.add('<', r.text!.slice(0, 600)); }
         for (const l of lines) { const x = link.feed(l, now); if (x) this.onCar(x); }
       } else if (!lines && now - this.looked > 15000) { await this.look(r); this.looked = Date.now(); }
-      await wait(lines ? 200 : 1500);
+      const hz = this.rate();
+      await wait(lines ? Math.max(15, hz > 0 ? 1000 / hz - (Date.now() - t0) : 0) : 1500);
     }
   }
   /** Not reached: find out why, for the screen and the log. */
