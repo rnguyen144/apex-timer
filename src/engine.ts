@@ -2,7 +2,7 @@
 // It runs whatever screen is open; screens read it several times a second.
 import * as Speech from 'expo-speech';
 import { OwnFirst } from './core/ownfirst';
-import { mixedDefs, ownDefs, pairUp, type Poll } from './core/obd';
+import { isBmw, mixedDefs, ownDefs, pairUp, type Poll } from './core/obd';
 import { broadcast, bytes, chosen, decode, fromCar, toCar, defsFor, dtcs, plan, pollText, sum, supported, vinOf, own, type CarObd, type Def } from './core/obd';
 import { CarData, parseCar } from './core/cardata';
 import { MAPACHE, MAPACHE_POLLS } from './core/mapache';
@@ -288,13 +288,15 @@ class Engine {
   /** A BMW answers its own questions or the standard ones: its own come first, which bring the standard values too. */
   readonly own = new OwnFirst();
   polls: Poll[] = [];
-  get bmw() { return !this.fixedCar && db.car.obd?.profile === 'f30'; }
+  get bmw() { return !this.fixedCar && isBmw(db.car.obd?.profile); }
   get ownOnly() { return this.bmw && !this.own.mixed; }
   /** Computers that take two questions in one, and those that were tried. */
   private duo = new Set<string>(); private tried = new Set<string>(); private trying = false;
   private bmwStep() {
     const was = this.own.mixed;
     this.own.step(Date.now(), this.car.status.state === 'ok', this.car.heard.get('6F112') ?? NaN);
+    // answers, but refuses the question for rpm: then the standard ones are needed after all
+    if (this.ownOnly && Date.now() - (this.car.heard.get('6F112') ?? 0) < 3000 && this.polls.some((p) => p.req === '224807') && this.car.dead.has('6F112/224807')) this.own.mixed = true;
     if (this.own.mixed !== was) { log.add('car', this.own.mixed ? 'engine computer silent: standard questions' : 'asking BMW\'s own questions only'); this.setCar(); }
     for (const p of this.polls) if (p.req.length === 10 && this.duo.has(p.tx) && this.car.dead.has(`${p.tx}/${p.req}`)) { this.duo.delete(p.tx); log.add('car', `${p.tx} no longer takes two at once`); this.setCar(); break; }
     if (this.ownOnly && this.car.on && !this.trying) void this.tryTwo();

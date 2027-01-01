@@ -178,3 +178,12 @@ test('BMW: standard questions only when its own stay unanswered', () => {
   go(5, true, () => last); assert.equal(w.mixed, false); go(4, true, () => last); assert.equal(w.mixed, true);
   w.reset(); for (let i = 0; i < 5; i++) { go(4, true, () => NaN); go(1, false, () => NaN); } assert.equal(w.mixed, true, 'the board losing the car in between doesn\'t start it over');
 });
+
+test('BMW Z4: its own formulas where they differ from the 3 Series', () => {
+  const Z = PROFILES.find((p) => p.id === 'z4')!.defs, v = (id: string, hex: string, l = Z) => { const d = l.find((x) => x.id === id)!; return decode(d.req, bytes(hex)!, [d])[0]?.v; };
+  assert.equal(new Set(Z.map((d) => d.id)).size, Z.length); near(v('f30.oil', '6244080E58'), 94.05, 1e-6); near(v('f30.steer', '6104FFF8000000000000'), -1, 1e-9); near(v('f30.alat', '610400000000099300'), 1, 1e-3);
+  near(v('f30.tp0', '62DC98' + '0000000000' + '0910' + '4D' + '0000'), 2.32, 1e-9); near(v('f30.tt0', '62DC98' + '0000000000' + '0910' + '4D' + '0000'), 25, 1e-9); assert.equal(v('f30.tp0', '62DC98' + '0000000000' + 'FFFF' + 'FF'), undefined);
+  const o = defsOwn('z4'); near(v('oil', '6244080E58', o), 94.05, 1e-6); near(v('rpm', '6248070640', o), 800, 1e-9); near(v('ambient', '62D11278', o), 20, 1e-9); assert.equal(o.find((d) => d.id === 'ambient')!.tx, '6F160'); assert.ok(!o.some((d) => d.id === 'throttle'));
+  near(v('oil', '62440803AC', defsOwn('f30')), 94, 1e-6); assert.ok(plan(o).every((p) => p.req.length <= 12 && p.tx.length === 5));
+});
+const defsOwn = (profile: string) => ownDefs({ profile, chans: ['oil', 'rpm', 'ambient', 'throttle', 'f30.steer'] });

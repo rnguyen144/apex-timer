@@ -89,7 +89,7 @@ const P987: Def[] = [
 // Checked on 31 December 2026 with a parked 2016 328i GT: the answers make sense, except that 56D7 and 59D4 are refused. Left out after that: 586A,
 // called battery voltage, which gave over 500 V.
 const bm = (ecu: string, did: string, id: string, label: string, unit: string, digits: number, group: string, rate: Rate, at: number, n: number, k: number, o = 0, kind: '' | 's' | 'le' = ''): Def =>
-  ({ id: 'f30.' + id, label, unit, digits, group, rate, tx: '6F1' + ecu, rx: `6${ecu}F1`, req: '22' + did, least: at + n, dec: (b) => {
+  ({ id: 'f30.' + id, label, unit, digits, group, rate, tx: '6F1' + ecu, rx: `6${ecu}F1`, req: (did.length === 2 ? '21' : '22') + did, least: at + n, dec: (b) => {
     if (b.length < at + n) return NaN;
     let v = 0;
     for (let i = 0; i < n; i++) v = v * 256 + b[at + (kind === 'le' ? n - 1 - i : i)];
@@ -132,17 +132,45 @@ const BMW: Def[] = [
     bm(DSC, 'DC' + (0x98 + i).toString(16).toUpperCase(), 'tt' + i, `Tyre temperature ${w}`, '°C', 0, 'Tyres', 'slow', 7, 1, 1, 0, 's'),
   ].map((d): Def => ({ ...d, dec: (b) => (b[7] === 127 ? NaN : d.dec(b)) }))),          // 127 °C and 6.3 bar: nothing heard from that wheel yet
 ];
+// ---- BMW Z4 (G29), from CSS Electronics' DBC "BMW Z4 UDS extended addressing 2019-on", converted from https://github.com/OBDb/BMW-Z4 (CC BY-SA 4.0).
+// Mostly the 3 Series' questions, under the same ids. The file calls rpm, pedal, wanted lambda, gear, second oil reading, radiator, gearbox oil and battery
+// voltage unverified; they are in because question and formula are those of the 3 Series file. Not yet checked with a real Z4.
+// Left out: yaw rate, which the file gives in m/s2, and hybrid and electric values.
+const KOMBI = '60', NOT_Z4 = ['iatthr', 'oil'];
+const Z4: Def[] = [
+  ...BMW.filter((d) => !NOT_Z4.includes(d.id.slice(4)) && !/^f30\.t[pt]\d$/.test(d.id)),
+  bm(DME, '4408', 'oil', 'Engine oil', '°C', 0, 'Temperatures', 'slow', 0, 2, 0.1, -273.15),
+  bm(DME, '4C5B', 'egt', 'Exhaust gas, calculated', '°C', 0, 'Temperatures', 'slow', 2, 2, 0.1),
+  bm(DME, '40CB', 'ethanol', 'Ethanol in the fuel', '%', 0, 'Air and fuel', 'slow', 13, 1, 0.5),
+  bm(DME, '402B', 'battemp', 'Battery temperature', '°C', 0, 'Other', 'slow', 0, 2, 0.1, 0, 's'),
+  bm(DME, '402B', 'batamp', 'Battery current', 'A', 1, 'Other', 'slow', 4, 2, 0.08, -200),
+  bm(DSC, '04', 'steer', 'Steering angle', '°', 0, 'Chassis', 'fast', 0, 2, 0.125, 0, 's'),
+  bm(DSC, '04', 'alon', 'Acceleration (stability control)', 'g', 2, 'Chassis', 'fast', 2, 2, 0.004 / 9.80665, 0, 's'),
+  bm(DSC, '04', 'alat', 'Side acceleration (stability control)', 'g', 2, 'Chassis', 'fast', 4, 2, 0.004 / 9.80665, 0, 's'),
+  // unlike the 3 Series: high byte first, and the temperature in °F
+  ...(['front left', 'front right', 'rear left', 'rear right'] as const).flatMap((w, i) => [
+    bm(DSC, 'DC' + (0x98 + i).toString(16).toUpperCase(), 'tp' + i, `Tyre pressure ${w}`, 'bar', 2, 'Tyres', 'slow', 5, 2, 0.001),
+    bm(DSC, 'DC' + (0x98 + i).toString(16).toUpperCase(), 'tt' + i, `Tyre temperature ${w}`, '°C', 0, 'Tyres', 'slow', 7, 1, 5 / 9, -160 / 9),
+  ].map((d): Def => ({ ...d, dec: (b) => (b[5] * 256 + b[6] >= 6300 ? NaN : d.dec(b)) }))),
+];
 /** Standard values as BMW's own questions bring them, by the same id, so that gauges, charts and alarms don't care where a value comes from. */
-const TWINS: Def[] = ([
-  ['rpm', '4807', 2, 0.5, 0, 's', 'fast'], ['throttle', '4600', 2, 1 / 128, 0, 's', 'fast'], ['pedal', '480B', 2, 0.01220703125, 0, 's', 'mid'], ['carspeed', '4AB1', 2, KMH, 0, '', 'mid'],
+type Twin = [string, string, number, number, number, '' | 's', Rate, string?];
+const twins = (list: Twin[]): Def[] => list.map(([id, did, n, k, o, kind, rate, ecu]) => { const d = STD.find((x) => x.id === id)!; return { ...bm(ecu ?? DME, did, id, d.label, d.unit, d.digits, d.group, rate, 0, n, k, o, kind), id }; });
+const SAME: Twin[] = [
+  ['rpm', '4807', 2, 0.5, 0, 's', 'fast'], ['pedal', '480B', 2, 0.01220703125, 0, 's', 'mid'], ['carspeed', '4AB1', 2, KMH, 0, '', 'mid'],
   ['map', '4A2D', 2, 1 / 128, 0, '', 'mid'], ['ign', '4A49', 2, 0.1, 0, 's', 'mid'], ['load', '5813', 1, 0.75, 0, '', 'mid'], ['lam1', '5889', 2, 0.000244144350347, 0, '', 'mid'],
-  ['coolant', '4300', 1, 0.75, -48, '', 'slow'], ['oil', '4408', 2, 0.1, 0, '', 'slow'], ['iat', '580F', 1, 0.75, -48, '', 'slow'], ['volts', '5853', 2, 0.001, 0, '', 'slow'],
-] as [string, string, number, number, number, '' | 's', Rate][]).map(([id, did, n, k, o, kind, rate]) => { const d = STD.find((x) => x.id === id)!; return { ...bm(DME, did, id, d.label, d.unit, d.digits, d.group, rate, 0, n, k, o, kind), id }; });
+  ['coolant', '4300', 1, 0.75, -48, '', 'slow'], ['iat', '580F', 1, 0.75, -48, '', 'slow'], ['volts', '5853', 2, 0.001, 0, '', 'slow'],
+];
+const TWINS: Record<string, Def[]> = {
+  f30: twins([...SAME, ['throttle', '4600', 2, 1 / 128, 0, 's', 'fast'], ['oil', '4408', 2, 0.1, 0, '', 'slow']]),
+  z4: twins([...SAME, ['oil', '4408', 2, 0.1, -273.15, '', 'slow'], ['baro', '4201', 2, 1 / 256, 0, '', 'slow'], ['ambient', 'D112', 1, 0.5, -40, '', 'slow', KOMBI]]),
+};
+export const isBmw = (profile?: string) => !!profile && profile in TWINS;
 /** What to ask a BMW when no standard question may be sent: the maker's values chosen, and the standard ones it has its own question for. */
-export const ownDefs = (o: CarObd | undefined): Def[] => chosen({ ...o, pids: undefined }).map((d) => (d.tx === '0' ? TWINS.find((x) => x.id === d.id) : d)).filter((d) => !!d);
-export const hasTwin = (id: string) => TWINS.some((d) => d.id === id);
+export const ownDefs = (o: CarObd | undefined): Def[] => chosen({ ...o, pids: undefined }).map((d) => (d.tx === '0' ? TWINS[o?.profile ?? '']?.find((x) => x.id === d.id) : d)).filter((d) => !!d);
+export const hasTwin = (profile: string | undefined, id: string) => !!TWINS[profile ?? '']?.some((d) => d.id === id);
 /** What to ask it along with standard questions, when its own stay unanswered: the basics are in, whatever was chosen. */
-export const mixedDefs = (o: CarObd | undefined): Def[] => { const c = chosen(o), all = defsFor(o); return all.filter((d) => c.includes(d) || (d.tx === '0' && ['rpm', 'carspeed', 'throttle', 'load', 'coolant', 'iat', 'map'].includes(d.id) && c.some((x) => TWINS.some((t) => t.id === x.id)))); };
+export const mixedDefs = (o: CarObd | undefined): Def[] => { const c = chosen(o), all = defsFor(o); return all.filter((d) => c.includes(d) || (d.tx === '0' && ['rpm', 'carspeed', 'throttle', 'load', 'coolant', 'iat', 'map'].includes(d.id) && c.some((x) => hasTwin(o?.profile, x.id)))); };
 /** Two of the maker's values (service 22) in one question, where the computer takes that. ok: questions it has answered. */
 export function pairUp(polls: Poll[], duo: ReadonlySet<string>, ok: ReadonlySet<string>): Poll[] {
   const out: Poll[] = [], open = new Map<string, Poll>();
@@ -160,6 +188,7 @@ export const PROFILES: Profile[] = [
   { id: '', name: 'Any car', note: 'Standard OBD2 values', defs: [] },
   { id: 'p987', name: 'Porsche 987', note: 'Boxster and Cayman 2005 to 2008: adds wheel speeds, steering, brake pressure, yaw, oil pressure, knock and more', defs: P987 },
   { id: 'f30', name: 'BMW 3 Series F30, F31, F34', note: 'Petrol, 2012 to 2018. Needs the Apex firmware 1.1 on the OBD board. Boost, torque, brakes, oil, tyres', defs: BMW },
+  { id: 'z4', name: 'BMW Z4 (G29)', note: 'From 2019. Needs the Apex firmware 1.1 on the OBD board. Like the 3 Series, and steering angle and ethanol content; not tried in a car yet', defs: Z4 },
 ];
 
 /** A value the user typed in: numbers at a place in the answer, times scale plus offset. */
@@ -196,7 +225,7 @@ export function defsFor(o: CarObd | undefined): Def[] {
 }
 const USUAL = ['rpm', 'carspeed', 'throttle', 'pedal', 'map', 'ign', 'maf', 'load', 'lam1', 'lam1b', 'stft1', 'ltft1', 'coolant', 'oil', 'iat', 'baro', 'volts', 'fuel', 'rail', 'fuelrate', 'tqact', 'tqref'];
 const USUAL987 = ['wfl', 'wfr', 'wrl', 'wrr', 'yaw', 'brake', 'steer', 'ign', 'oil', 'oilp', 'coolant', 'maf', 'cam1'].map((x) => 'p987.' + x);
-const USUALF30 = ['boost', 'boostset', 'torque', 'wfl', 'wfr', 'wrl', 'wrr', 'brake', 'ign1', 'oilp', 'oil', 'atf', 'tp0', 'tp1', 'tp2', 'tp3'].map((x) => 'f30.' + x);
+const USUALF30 = ['boost', 'boostset', 'torque', 'wfl', 'wfr', 'wrl', 'wrr', 'brake', 'steer', 'ign1', 'oilp', 'oil', 'atf', 'tp0', 'tp1', 'tp2', 'tp3'].map((x) => 'f30.' + x);
 export function chosen(o: CarObd | undefined): Def[] {
   const all = defsFor(o), want = o?.chans ?? [...USUAL, ...USUAL987, ...USUALF30, ...(o?.custom ?? []).map((c) => c.id)];
   return all.filter((d) => want.includes(d.id));

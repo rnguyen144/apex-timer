@@ -3,7 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { engine } from '../engine';
 import { db, newId } from '../io/db';
-import { chosen, customProblem, hasTwin, dtcText, plan, PROFILES, type Custom, type Def } from '../core/obd';
+import { chosen, customProblem, hasTwin, isBmw, dtcText, plan, PROFILES, type Custom, type Def } from '../core/obd';
 import { attempt, Btn, C, Card, confirm, Empty, Field, Item, num, Page, Row, say, Seg, Stat, T, Toggle, useNav, useTick } from '../ui/kit';
 import { shareText } from '../io/files';
 import { useDb } from '../ui/parts';
@@ -55,10 +55,10 @@ export function CarDataScreen() {
       <Card title="Kind of car">
         {e.fixedCar ? <Text style={[T.dim, { marginBottom: 8 }]}>Saved for later: the old firmware on this OBD board can't read these values. They start working once it has the Apex firmware.</Text> : null}
         {PROFILES.map((p) => <Item key={p.id} title={p.name} sub={p.note} mark={(o?.profile ?? '') === p.id ? C.accent : C.line} right={(o?.profile ?? '') === p.id ? 'In use' : undefined} onPress={() => e.saveObd({ profile: p.id, chans: undefined })} />)}
-        {o?.profile === 'f30' && /^obd-1\.0/.test(s.fw) ? <Text style={{ color: C.warn }}>The OBD board has firmware 1.0, which can't ask a BMW's computers. Flash 1.1.</Text> : null}
+        {isBmw(o?.profile) && /^obd-1\.0/.test(s.fw) ? <Text style={{ color: C.warn }}>The OBD board has firmware 1.0, which can't ask a BMW's computers. Flash 1.1.</Text> : null}
       </Card>
       {e.fixedCar ? null : <>
-      {groups.map((g) => <Card key={g} title={g}>{all.filter((d) => d.group === g).map((d) => { const use = ids.includes(d.id), dead = use && !e.fixedCar && c.dead.has(`${d.tx}/${d.req}`); return <Toggle key={d.id} label={d.label} sub={!use ? undefined : e.ownOnly && d.tx === '0' && !hasTwin(d.id) ? 'Not available together with BMW\'s own values' : dead ? 'The car doesn\'t answer this' : c.on && Number.isFinite(c.get(d.id)) ? `${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}` : undefined} value={use} onChange={() => flip(d)} />; })}</Card>)}
+      {groups.map((g) => <Card key={g} title={g}>{all.filter((d) => d.group === g).map((d) => { const use = ids.includes(d.id), dead = use && !e.fixedCar && c.dead.has(`${d.tx}/${d.req}`); return <Toggle key={d.id} label={d.label} sub={!use ? undefined : e.ownOnly && d.tx === '0' && !hasTwin(o?.profile, d.id) ? 'Not available together with BMW\'s own values' : dead ? 'The car doesn\'t answer this' : c.on && Number.isFinite(c.get(d.id)) ? `${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}` : undefined} value={use} onChange={() => flip(d)} />; })}</Card>)}
       <Row style={{ marginBottom: 12 }}>
         <Btn small title="The usual ones" onPress={() => e.saveObd({ chans: undefined })} />
         <Btn small title="All" onPress={() => set(all.map((d) => d.id))} />

@@ -45,7 +45,7 @@ Five tabs: **Live**, **Timing** (runs and laps), **Logs**, **Map**, **Setup**. T
 | | |
 |---|---|
 | Live | Speed, gear, rpm bar, any nine or more gauges you choose, peaks, a 30 s chart of whatever you tap, grip circle, warnings (spoken too) when something runs hot |
-| Engine data | Standard OBD2 values of any car, the Porsche 987's own ones (wheel speeds, steering, brake pressure, yaw, oil pressure, knock), those of the BMW 3 Series F30, F31 and F34 (boost, torque, wheel speeds, brake and oil pressure, gearbox oil, tyres), or your own requests with a formula. Reads fault codes and the VIN; never clears or writes anything |
+| Engine data | Standard OBD2 values of any car, the Porsche 987's own ones (wheel speeds, steering, brake pressure, yaw, oil pressure, knock), those of the BMW 3 Series F30, F31 and F34 (boost, torque, wheel speeds, brake and oil pressure, gearbox oil, tyres), those of the BMW Z4 G29 (the same and steering angle, ethanol content; not tried in a car yet), or your own requests with a formula. Reads fault codes and the VIN; never clears or writes anything |
 | Drive logs | Every drive is saved by itself, from moving off until two minutes after parking |
 | Analysis | Any channels stacked with one cursor, zoomed by two fingers, by time or distance; X-Y plots; lowest, average and highest of the part shown; map coloured by any channel. Worked out: wheel power, torque, gear, boost, wheel slip, corner radius, slope, fuel use |
 | Dyno | Power and torque curves from full-throttle pulls in one gear, several on top of each other |
@@ -153,7 +153,7 @@ learned, and every run with and without the sensor. The file shows where you wer
 The app sends the OBD board a list of requests; the board keeps it and polls it by itself from power-up. Answers come through the GPS
 board with the time they were asked, on the same clock as GPS and motion. `src/core/obd.ts` holds the requests and formulas,
 `src/core/channels.ts` everything worked out from them. The Porsche formulas come from PIWIS-9x7-decode.
-The BMW ones come from the DBC of CSS Electronics, converted from [OBDb/BMW-3-Series](https://github.com/OBDb/BMW-3-Series)
+The BMW ones come from the DBCs of CSS Electronics, converted from [OBDb/BMW-3-Series](https://github.com/OBDb/BMW-3-Series) and [OBDb/BMW-Z4](https://github.com/OBDb/BMW-Z4)
 ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)); a selection, rewritten as code. They need OBD firmware 1.1, which knows BMW's addressing.
 `src/core/mapache.ts` translates the lines of the older firmware.
 
