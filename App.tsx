@@ -8,6 +8,7 @@ import { orbits } from './src/io/orbits';
 import Svg, { Path } from 'react-native-svg';
 import { engine } from './src/engine';
 import { log } from './src/io/log';
+import { updater } from './src/io/updater';
 import { StatusStrip } from './src/ui/Status';
 import { LiveScreen } from './src/screens/Live';
 import { TimingScreen } from './src/screens/Timing';
@@ -38,7 +39,7 @@ export default function App() {
   useKeepAwake();
   const [tab, setTab] = useState(0), [stack, setStack] = useState<{ key: number; title: string; node: React.ReactNode }[]>([]);
   const next = useRef(1);
-  useEffect(() => { void orbits.refresh(); engine.resume(); }, []);              // while there is still internet
+  useEffect(() => { void orbits.refresh(); void updater.prepare(); engine.resume(); }, []);              // while there is still internet
   const nav = useMemo<Nav>(() => ({
     push: (title, node) => { log.add('open', title); const key = next.current++; setStack((s) => [...s, { key, title, node }]); },
     pop: () => { log.add('back'); setStack((s) => s.slice(0, -1)); },

@@ -2,6 +2,7 @@
 rem Publishes the code to your Expo account, so the phone opens it without the PC. Set up once as the README says.
 set "PATH=%~dp0..\tools\node22;%PATH%"
 cd /d "%~dp0"
+node tools\firmware.mjs || goto :fail
 call npm run -s typecheck || goto :fail
 call npm run -s test || goto :fail
 set "MSG=%*"

@@ -56,7 +56,8 @@
         {
           "photosPermission": "Adds photos of your car and videos of your runs."
         }
-      ]
+      ],
+      "expo-asset"
     ],
     "extra": {
       "eas": {

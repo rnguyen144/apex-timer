@@ -6,13 +6,13 @@ import { interp } from './trace.ts';
 export interface Channel { label: string; unit: string; digits: number; group?: string; t: number[]; v: number[] }
 export type Channels = Record<string, Channel>;
 
-export interface CarStatus { fw: string; /** nolink: board not heard; wait: no traffic on the car's bus; search: asking; ok: answers come in. */ state: 'nolink' | 'wait' | 'search' | 'ok'; bus: string; rate: number; cfg: string; at: number; errors: number; /** Longest question the board can ask one of BMW's computers, bytes. */ long: number }
+export interface CarStatus { /** Tells boards of a kind apart, and where it takes an update; from firmware 1.3 on. */ id: string; ip: string; fw: string; /** nolink: board not heard; wait: no traffic on the car's bus; search: asking; ok: answers come in. */ state: 'nolink' | 'wait' | 'search' | 'ok'; bus: string; rate: number; cfg: string; at: number; errors: number; /** Longest question the board can ask one of BMW's computers, bytes. */ long: number }
 const GAP = 6;             // s without a value: a hole in the line, not a straight stretch
 
 interface Hist { def: Def; t: number[]; v: number[] }
 
 export class CarData {
-  status: CarStatus = { fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0, long: 6 };
+  status: CarStatus = { id: '', ip: '', fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0, long: 6 };
   readonly now = new Map<string, { def: Def; v: number; at: number }>();
   readonly max = new Map<string, { hi: number; lo: number }>();
   /** Requests of the list that the car doesn't answer. */
@@ -99,7 +99,7 @@ export class CarData {
     return { t: h.t.slice(i), v: h.v.slice(i) };
   }
   resetPeaks() { this.max.clear(); }
-  clear() { this.now.clear(); this.max.clear(); this.hist.clear(); this.dead.clear(); this.good.clear(); this.heard.clear(); this.keepFrom = Infinity; this.len.clear(); this.misses.clear(); this.perSec = this.count = 0; this.status = { fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0, long: 6 }; }
+  clear() { this.now.clear(); this.max.clear(); this.hist.clear(); this.dead.clear(); this.good.clear(); this.heard.clear(); this.keepFrom = Infinity; this.len.clear(); this.misses.clear(); this.perSec = this.count = 0; this.status = { id: '', ip: '', fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0, long: 6 }; }
 
   /** The part between two moments, for a recording. Points that say nothing new are left out. */
   slice(t0: number, t1: number, minStep = 0): Channels | undefined {
@@ -129,6 +129,6 @@ export function chAt(c: { t: readonly number[]; v: readonly number[] }, t: numbe
 /** "# car fw=1.0.0 state=ok bus=500/11 rate=38 cfg=ab12cd34 err=0" */
 export function parseCar(line: string, st: CarStatus) {
   const kv = (k: string) => new RegExp(`\\b${k}=(\\S+)`).exec(line)?.[1] ?? '';
-  st.fw = kv('fw'); st.bus = kv('bus'); st.rate = Number(kv('rate')) || 0; st.cfg = kv('cfg'); st.errors = Number(kv('err')) || 0; st.long = Number(kv('long')) || 6; st.at = Date.now();
+  st.id = kv('id'); st.ip = kv('ip'); st.fw = kv('fw'); st.bus = kv('bus'); st.rate = Number(kv('rate')) || 0; st.cfg = kv('cfg'); st.errors = Number(kv('err')) || 0; st.long = Number(kv('long')) || 6; st.at = Date.now();
   const s = kv('state'); st.state = s === 'ok' || s === 'wait' || s === 'search' ? s : 'search';
 }

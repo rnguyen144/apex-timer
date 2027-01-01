@@ -13,6 +13,7 @@ import { defsFor, PROFILES } from '../core/obd';
 import { D, DU, isDemo, useDb, when } from '../ui/parts';
 import { CarDataScreen } from './CarData';
 import { DeviceScreen } from './Device';
+import { FirmwareScreen, firmwareText } from './Firmware';
 import { TestsScreen } from './Drag';
 import { importFiles, ReportScreen } from './History';
 import { BUILT, VERSION } from '../version';
@@ -36,6 +37,7 @@ export function SetupScreen() {
       </Card>
       <Card title="Connection">
         <Item title="Board and GPS" sub={engine.source ? engine.source.name : 'Not connected'} right="›" onPress={go('Connection', <DeviceScreen />)} />
+        <Item title="Firmware" sub={firmwareText()} right="›" onPress={go('Firmware', <FirmwareScreen />)} />
         <Item title="GoPro" sub={engine.cam.linked ? camText().text : 'Start, stop and live picture, with a camera board'} right="›" onPress={go('GoPro', <GoProScreen />)} />
         <Toggle label="Log every drive" sub="Starts when you drive off, stops when you park" value={st.autoLog} onChange={(autoLog) => db.set({ autoLog })} />
       </Card>

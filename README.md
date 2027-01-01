@@ -17,7 +17,7 @@ Expo SDK 58, React Native, TypeScript. Runs in the free **Expo Go** app.
 `dev.cmd` needs the PC. The app is also published on Expo (project `@boomersenpai/apex-timer`), so it opens without it:
 sign in to Expo Go with that account and pick Apex. Open it once with internet before you go to the track.
 
-After a change, run `publish.cmd`. On another PC, log in once first: `npx eas-cli@latest login`.
+After a change, run `publish.cmd`. On another PC, log in once first: `npx eas-cli@latest login`. It first builds the boards' firmware to put it into the app, so it needs PlatformIO and the folders XIAO-C6-Apex and XIAO-C6-Apex-OBD beside this one.
 
 ## At the track
 
@@ -156,6 +156,12 @@ board with the time they were asked, on the same clock as GPS and motion. `src/c
 The BMW ones come from the DBCs of CSS Electronics, converted from [OBDb/BMW-3-Series](https://github.com/OBDb/BMW-3-Series) and [OBDb/BMW-Z4](https://github.com/OBDb/BMW-Z4)
 ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)); a selection, rewritten as code. They need OBD firmware 1.1, which knows BMW's addressing. With 1.2 several computers are asked at the same time, and the app tries out how many values in one question bring the most per second.
 `src/core/mapache.ts` translates the lines of the older firmware.
+
+## Updating the boards
+
+Setup, Firmware shows which version each board has and installs the one that came with the app, over the boards' own Wi-Fi; no internet needed.
+The app calls it done only when the board has restarted, reports the new version and kept running for 20 s. A board whose new firmware doesn't
+start goes back to the old one by itself. The GPS board can take updates from any version, the OBD board from 1.3 on (that one goes on over USB).
 
 ## GoPro control and live picture
 

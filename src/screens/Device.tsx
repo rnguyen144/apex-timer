@@ -1,13 +1,14 @@
 import React from 'react';
-import { Linking, Text } from 'react-native';
+import { Text } from 'react-native';
 import { engine } from '../engine';
 import { db } from '../io/db';
 import { tileStats } from '../io/tiles';
 import { orbits } from '../io/orbits';
 import { BOARD_URL } from '../io/address';
 import { readText, shareText, writeText } from '../io/files';
-import { attempt, Btn, C, Card, Field, Page, Row, say, Stat, T, Toggle, useTick } from '../ui/kit';
+import { attempt, Btn, C, Card, Field, Page, Row, say, Stat, T, Toggle, useNav, useTick } from '../ui/kit';
 import { D, DU, gpsLine, S, SU } from '../ui/parts';
+import { FirmwareScreen } from './Firmware';
 import { BoardSource, type SourceKind } from '../io/sources';
 
 const KINDS: [SourceKind, string, string][] = [
@@ -20,6 +21,7 @@ const KINDS: [SourceKind, string, string][] = [
 
 export function DeviceScreen() {
   useTick(4);
+  const nav = useNav();
   const [more, setMore] = React.useState(false);
   const [url, setUrl] = React.useState(db.settings.url);
   const e = engine, s = e.source, st = s?.status, l = e.last, g = gpsLine();
@@ -45,7 +47,7 @@ export function DeviceScreen() {
       ) : null}
       {s?.kind === 'board' && st ? (
         <Card title="Board">
-          <Text style={T.body}>Firmware {st.fw || 'unknown'}, set to {st.gpsHz || '--'} Hz{st.gnss ? `, ${st.gnss === 'gps_only' ? 'GPS satellites only' : st.gnss === 'gps_galileo' ? 'GPS and Galileo' : 'all satellites'}` : ''}</Text>
+          <Text style={T.body}>{st.id ? `Board ${st.id}. ` : ''}Firmware {st.fw || 'unknown'}, set to {st.gpsHz || '--'} Hz{st.gnss ? `, ${st.gnss === 'gps_only' ? 'GPS satellites only' : st.gnss === 'gps_galileo' ? 'GPS and Galileo' : 'all satellites'}` : ''}</Text>
           {st.sky ? <Text style={T.dim}>Hears {st.sky.seen} satellites, uses {st.sky.used}. Strongest signal {st.sky.best || '--'} dB-Hz (good is 35 or more).</Text> : null}
           {s instanceof BoardSource && s.corrected !== null && l && l.fix >= 3 ? <Text style={T.dim}>{s.corrected ? 'Uses correction signals from WAAS satellites.' : 'No correction signals (WAAS) right now. They come from satellites low in the sky, so a clear view helps.'}</Text> : null}
           {st.dropKB > 0 ? <Text style={{ color: C.warn }}>Weak Wi-Fi: {st.dropKB} kB/s lost</Text> : null}
@@ -54,7 +56,7 @@ export function DeviceScreen() {
             <Btn small title="More satellites, 10 Hz" kind={st.gpsHz && st.gpsHz < 18 ? 'on' : 'plain'} onPress={() => s.send('N')} />
           </Row>
           <Text style={T.dim}>Fast is best for timing. More satellites helps where trees or buildings hide the sky. A change takes a few seconds.</Text>
-          {st.fw.startsWith('apex') ? <Btn small style={{ marginTop: 10, alignSelf: 'flex-start' }} title="Update the firmware" onPress={() => attempt('Could not open the page', () => Linking.openURL(db.settings.url.replace(/^ws/, 'http').replace(/:\d+\/?.*$/, '/')))} /> : null}
+          {st.fw.startsWith('apex') ? <Btn small style={{ marginTop: 10, alignSelf: 'flex-start' }} title="Firmware" onPress={() => nav.push('Firmware', <FirmwareScreen />)} /> : null}
           {st.messages.slice(-5).map((m, i) => <Text key={i} style={[T.dim, { fontSize: 11 }]}>{m}</Text>)}
         </Card>
       ) : null}

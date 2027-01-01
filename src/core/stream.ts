@@ -61,16 +61,16 @@ export function parseImu(line: string): { us: number; a: V3; g: V3 } | null {
   return x.length === 7 && x.every(Number.isFinite) && line.indexOf(',,') < 0 ? { us: x[0], a: [x[1], x[2], x[3]], g: [x[4], x[5], x[6]] } : null;
 }
 
-export interface Status { /** Motion sensor on the board; '' when the firmware doesn't say. */ imu: string; aid: { ok: number; bad: number } | null;
+export interface Status { /** Tells boards of a kind apart, from firmware 1.6 on. */ id: string; /** Motion sensor on the board; '' when the firmware doesn't say. */ imu: string; aid: { ok: number; bad: number } | null;
   fw: string; gpsHz: number; gnss: string; measuredHz: number; dropKB: number; messages: string[];
   /** What the receiver hears: satellites, those it uses, and its strongest signal (dB-Hz). */
   sky: { seen: number; used: number; best: number; at: number } | null }
-export const newStatus = (): Status => ({ imu: '', aid: null, fw: '', gpsHz: 0, gnss: '', measuredHz: 0, dropKB: 0, messages: [], sky: null });
+export const newStatus = (): Status => ({ id: '', imu: '', aid: null, fw: '', gpsHz: 0, gnss: '', measuredHz: 0, dropKB: 0, messages: [], sky: null });
 
 /** Pull what the Device screen shows out of the board's "#" lines. */
 export function parseStatus(line: string, st: Status) {
   const kv = (k: string) => new RegExp(`\\b${k}=(\\S+)`).exec(line)?.[1];
-  if (line.startsWith('# cfg')) { st.gpsHz = Number(kv('gps_hz') ?? st.gpsHz); st.gnss = kv('gnss') ?? st.gnss; st.fw = kv('fw') ?? 'gps-imu'; st.imu = kv('imu') ?? ''; }
+  if (line.startsWith('# cfg')) { st.gpsHz = Number(kv('gps_hz') ?? st.gpsHz); st.gnss = kv('gnss') ?? st.gnss; st.fw = kv('fw') ?? 'gps-imu'; st.imu = kv('imu') ?? ''; st.id = kv('id') ?? ''; }
   else if (line.startsWith('# aid')) st.aid = { ok: Number(kv('ok') ?? 0), bad: Number(kv('bad') ?? 0) };
   else if (line.startsWith('# stat')) st.measuredHz = Number(kv('gps_hz') ?? 0);
   else if (line.startsWith('# sky')) st.sky = { seen: Number(kv('seen') ?? 0), used: Number(kv('used') ?? 0), best: Number(/top=[^:\s]*:(\d+)/.exec(line)?.[1] ?? 0), at: Date.now() };
