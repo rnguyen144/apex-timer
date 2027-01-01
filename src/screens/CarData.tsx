@@ -42,11 +42,13 @@ export function CarDataScreen() {
           : e.pageHz ? `Now ${e.pageHz.toFixed(1)} a second. This is how often the app fetches from the board; how fast the board asks the car is fixed in its old firmware.`
           : 'How often the app fetches from the board. Firmware that sends by itself ignores this.'}</Text>
       </Card>
-      {e.fixedCar ? <Card title="Values">{c.list.map((d) => <Item key={d.id} title={d.label} right={`${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}`} />)}</Card> : <>
+      {e.fixedCar ? <Card title="Values">{c.list.map((d) => <Item key={d.id} title={d.label} right={`${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}`} />)}</Card> : null}
       <Card title="Kind of car">
+        {e.fixedCar ? <Text style={[T.dim, { marginBottom: 8 }]}>Saved for later: the old firmware on this OBD board can't read these values. They start working once it has the Apex firmware.</Text> : null}
         {PROFILES.map((p) => <Item key={p.id} title={p.name} sub={p.note} mark={(o?.profile ?? '') === p.id ? C.accent : C.line} right={(o?.profile ?? '') === p.id ? 'In use' : undefined} onPress={() => e.saveObd({ profile: p.id, chans: undefined })} />)}
         {o?.profile === 'f30' && /^obd-1\.0/.test(s.fw) ? <Text style={{ color: C.warn }}>The OBD board has firmware 1.0, which can't ask a BMW's computers. Flash 1.1.</Text> : null}
       </Card>
+      {e.fixedCar ? null : <>
       {groups.map((g) => <Card key={g} title={g}>{all.filter((d) => d.group === g).map((d) => { const use = ids.includes(d.id), dead = use && !e.fixedCar && c.dead.has(`${d.tx}/${d.req}`); return <Toggle key={d.id} label={d.label} sub={!use ? undefined : dead ? 'The car doesn\'t answer this' : c.on && Number.isFinite(c.get(d.id)) ? `${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}` : undefined} value={use} onChange={() => flip(d)} />; })}</Card>)}
       <Row style={{ marginBottom: 12 }}>
         <Btn small title="The usual ones" onPress={() => e.saveObd({ chans: undefined })} />
