@@ -5,12 +5,12 @@ import Svg, { Path, Rect, Text as SvgText } from 'react-native-svg';
 import { channelsOf, chosenOf, dynoPulls, range, type Ch, type ViewKind } from '../core/channels';
 import { chAt, type Channels } from '../core/cardata';
 import { shown } from '../core/obd';
-import { clampWin, linePath, nice, pageOf, tickText } from '../core/plot';
+import { clampWin, linePath, nice, pageOf, stretch, tickText } from '../core/plot';
 import { cumDist, interp, sampleAt } from '../core/trace';
 import { MILE } from '../core/units';
 import type { Gate, LatLon, Sample } from '../core/types';
 import { db } from '../io/db';
-import { Chart } from './Chart';
+import { Chart, type Line2 } from './Chart';
 import { Btn, C, Card, Empty, Field, Item, num, Page, Row, Seg, SERIES, T, useNav } from './kit';
 import { MapView, speedColor } from './MapView';
 import { Chip, TableRow, useDb } from './parts';
@@ -130,6 +130,18 @@ export function CompareChannels({ kind, lanes, xUnit, cursor, onCursor, win, onW
     {charts.map(({ id, c, s, lines }) => <Chart key={id} title={c.label} lines={lines} unit={s.unit} digits={s.digits} xUnit={xUnit} height={130} cursor={cursor} onCursor={onCursor} win={win} onWin={onWin} />)}
   </>;
 }
+/** Four lines to a graph: more can't be told apart. */
+const fours = <X,>(l: X[]) => Array.from({ length: Math.ceil(l.length / SERIES.length) }, (_, i) => l.slice(i * SERIES.length, (i + 1) * SERIES.length));
+export const Together = () => <Seg items={[[false, 'Separate'], [true, 'Together']]} value={db.settings.together} onChange={(together) => db.set({ together })} />;
+export const OwnScales = () => <Text style={T.dim}>Each line runs from its own lowest to its own highest value.</Text>;
+/** One signal of several in a graph, k-th in the list. */
+export function ownScale(c: { label: string; unit: string; digits: number }, k: number, x: number[], y: number[], lo: number, hi: number, now?: number): Line2 {
+  const s = shown(c.unit, c.digits, db.settings.units), g = stretch(y, lo, hi), text = (v: number) => (Number.isFinite(v) ? `${(v * s.k + s.o).toFixed(s.digits)} ${s.unit}` : '--');
+  return { label: c.label, color: SERIES[k % SERIES.length], x, y: g.y, text: (v) => text(g.back(v)), ...(now === undefined ? {} : { now: text(now) }) };
+}
+export const OwnCharts = ({ lines, xUnit, ...p }: { lines: Line2[]; xUnit: string; win: [number, number]; cursor?: number; onCursor?: (x: number) => void; dragOnly?: boolean }) =>
+  <>{fours(lines).map((l, i) => <Chart key={i} title="" lines={l} own xUnit={xUnit} height={220} {...p} />)}<OwnScales /></>;
+
 /** One recording in a replay or video; t0 is where its clock starts. */
 export interface PlayLane { label: string; color: string; samples: Sample[]; ch?: Channels; weightKg: number; gears?: number[]; t0: number }
 /** Charts that follow a replay. t: seconds since the start, of len. Drag along one to go there. */
@@ -142,13 +154,15 @@ export function PlayCharts({ lanes, t, len, onSeek, onOpen }: { /** keep the sam
     const c = all.find((x) => x.id === id)!, s = shown(c.unit, c.digits, u);
     return { id, c, s, lines: lanes.flatMap((l, i) => { const h = each[i].find((x) => x.id === id); return h ? [{ label: l.label, color: l.color, x: h.t.map((q) => q - l.t0), y: h.v.map((v) => v * s.k + s.o) }] : []; }) };
   }), [all, each, ids.join(), u]);
+  // with several cars the colours tell the cars apart, so each signal keeps its own graph
+  const one = lanes.length === 1, mixed = useMemo(() => (one && db.settings.together ? charts.map(({ c, lines }, k) => { const ok = c.v.filter(Number.isFinite); return ownScale(c, k, lines[0].x, c.v, ok.reduce((a, b) => Math.min(a, b), Infinity), ok.reduce((a, b) => Math.max(a, b), -Infinity)); }) : null), [charts, db.settings.together]);
   const spans = ([[60, '1 min'], [15, '15 s']] as [number, string][]).filter(([x]) => x < len), seek = (x: number) => onSeek(Math.max(0, Math.min(len, x)));
   const win = pageOf(t, len, spans.some(([x]) => x === span) ? span : 0);
   return (
     <Card style={{ marginTop: 12 }}>
       {button}
-      {spans.length ? <View style={{ marginBottom: 10 }}><Seg items={[[0, 'Everything'], ...spans]} value={span} onChange={setSpan} /></View> : null}
-      {charts.map(({ id, c, s, lines }, i) => <Chart key={id} title={c.label} lines={lines} unit={s.unit} digits={s.digits} xUnit="s" height={i === charts.length - 1 ? 110 : 90} noX={i < charts.length - 1} win={win} cursor={t} onCursor={seek} dragOnly />)}
+      {one || spans.length ? <Row style={{ marginBottom: 10 }}>{one ? <Together /> : null}{spans.length ? <Seg items={[[0, 'Everything'], ...spans]} value={span} onChange={setSpan} /> : null}</Row> : null}
+      {mixed ? <OwnCharts lines={mixed} xUnit="s" win={win} cursor={t} onCursor={seek} dragOnly /> : charts.map(({ id, c, s, lines }, i) => <Chart key={id} title={c.label} lines={lines} unit={s.unit} digits={s.digits} xUnit="s" height={i === charts.length - 1 ? 110 : 90} noX={i < charts.length - 1} win={win} cursor={t} onCursor={seek} dragOnly />)}
     </Card>
   );
 }
@@ -163,7 +177,7 @@ export function ZoomRow({ full, win, onWin, cursor }: { full: [number, number]; 
 }
 const middle = (c: number | null, w: [number, number]) => (c !== null && c > w[0] && c < w[1] ? c : (w[0] + w[1]) / 2);
 
-const AXES: Record<ViewKind, { x: string; y: string }> = { drag: { x: 'rpm', y: 'power' }, lap: { x: 'glat', y: 'glon' }, drive: { x: 'speed', y: 'rpm' }, replay: { x: 'speed', y: 'rpm' } };
+const AXES: Record<ViewKind, { x: string; y: string }> = { drag: { x: 'rpm', y: 'power' }, lap: { x: 'glat', y: 'glon' }, drive: { x: 'speed', y: 'rpm' }, replay: { x: 'speed', y: 'rpm' }, live: { x: 'speed', y: 'rpm' } };
 function Scatter({ kind, all, a, b, ts }: { kind: ViewKind; all: Ch[]; a: number; b: number; ts: number[] }) {
   const nav = useNav(), u = db.settings.units, [, bump] = useState(0), [px, setPx] = useState(0), H = 280, l = 44, bt = 30;
   const axes = AXES[kind], get = (id: string) => all.find((c) => c.id === id), X = get(axes.x) ?? get('speed') ?? all[0], Y = get(axes.y) ?? all[1] ?? all[0], sx = shown(X.unit, X.digits, u), sy = shown(Y.unit, Y.digits, u);

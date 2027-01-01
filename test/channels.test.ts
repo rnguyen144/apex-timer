@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { chosenOf, channelsOf, dynoPulls, findGears, gearOf, range } from '../src/core/channels.ts';
-import { pageOf } from '../src/core/plot.ts';
+import { pageOf, stretch } from '../src/core/plot.ts';
 import { CarData, type Channels } from '../src/core/cardata.ts';
 import { chosen, plan, pollText, sum } from '../src/core/obd.ts';
 import { SimObd } from '../src/core/simcar.ts';
@@ -68,4 +68,9 @@ test('replay charts turn over like pages', () => {
   assert.deepEqual(pageOf(7, 40, 0), [0, 40]); assert.deepEqual(pageOf(7, 10, 15), [0, 10]);
   assert.deepEqual(pageOf(14.9, 40, 15), [0, 15]); assert.deepEqual(pageOf(15, 40, 15), [15, 30]);
   assert.deepEqual(pageOf(40, 40, 15), [30, 45]); assert.deepEqual(pageOf(30, 30, 15), [15, 30]);
+});
+
+test('several signals in one graph: each from its own lowest to highest, and back', () => {
+  const s = stretch([1000, NaN, 7000], 1000, 7000); assert.deepEqual(s.y, [0, NaN, 1]); assert.equal(s.back(0.5), 4000);
+  const f = stretch([90, NaN], 90, 90); assert.deepEqual(f.y, [0.5, NaN]); assert.equal(f.back(0.5), 90);
 });

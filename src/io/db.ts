@@ -34,12 +34,12 @@ export interface Settings {
   /** Log every drive by itself. */
   autoLog: boolean;
   /** Channels on the live screen, and those charted for a run, a lap session, a drive and while replaying. */
-  dash: string[]; views: Partial<Record<'drag' | 'lap' | 'drive' | 'replay', string[]>>; axis: 't' | 'd'; colorBy: string;
+  dash: string[]; views: Partial<Record<'drag' | 'lap' | 'drive' | 'replay' | 'live', string[]>>; /** Live and replay: all signals in one graph, each on its own scale. */ together: boolean; axis: 't' | 'd'; colorBy: string;
 }
 const DEFAULTS: Settings = {
   units: 'imperial', rollout: true, voice: true, url: BOARD_URL, driver: '', carId: 'car1',
   tests: ['60ft', 'eighth', 'quarter', '0-60', '0-100', '60-130', '0-100k', '100-200k', '60-0', '100-0k'], custom: [], trackId: '', layer: 'satellite', weather: null, correct: false,
-  imu: true, mount: null, latency: LATENCY, place: null, source: '', autoLog: true, camAuto: 'off', camKeep: false, log: true, logImu: true, pc: null, dash: [], views: {}, axis: 't', colorBy: 'speed',
+  imu: true, mount: null, latency: LATENCY, place: null, source: '', autoLog: true, camAuto: 'off', camKeep: false, log: true, logImu: true, pc: null, dash: [], views: {}, together: false, axis: 't', colorBy: 'speed',
 };
 
 export interface Best { on: number; off: number; end: number; dist: number; ok: boolean; label: string }

@@ -18,6 +18,11 @@ export function pageOf(t: number, len: number, span: number): [number, number] {
   const a = Math.max(0, Math.min(Math.floor(t / span), Math.ceil(len / span - 1e-9) - 1)) * span;
   return [a, a + span];
 }
+/** A line stretched over the full height between its own lowest and highest value, so that different units share a graph. back(): the real value. */
+export function stretch(y: readonly number[], lo: number, hi: number): { y: number[]; back: (v: number) => number } {
+  const d = hi - lo, flat = !(d > 1e-9);
+  return { y: y.map((v) => (flat ? (Number.isFinite(v) ? 0.5 : NaN) : (v - lo) / d)), back: (v) => (flat ? lo : lo + v * d) };
+}
 /** First index with x[i] >= v. */
 export function lower(x: readonly number[], v: number): number {
   let lo = 0, hi = x.length;

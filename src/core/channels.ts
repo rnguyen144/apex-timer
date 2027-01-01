@@ -119,7 +119,9 @@ export type ViewKind = keyof typeof VIEWS;
 export function chosenOf(kind: ViewKind, all: readonly Ch[], mine: readonly string[] = []): string[] {
   const has = (ids: readonly string[]) => ids.filter((id) => all.some((c) => c.id === id)), v = has(mine);
   if (v.length) return v;
-  const usual = has(VIEWS[kind]), out = usual.length >= 3 ? usual : [...new Set([...has(['speed', 'glon', 'glat', 'power']), ...usual])];
+  const usual = has(VIEWS[kind]);
+  if (kind === 'live') return usual;
+  const out = usual.length >= 3 ? usual : [...new Set([...has(['speed', 'glon', 'glat', 'power']), ...usual])];
   return all.some((c) => c.car && out.includes(c.id)) ? out : [...out, ...all.filter((c) => c.car).slice(0, 3).map((c) => c.id)];
 }
 

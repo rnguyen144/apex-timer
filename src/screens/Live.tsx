@@ -4,10 +4,11 @@ import Svg, { Circle, Path } from 'react-native-svg';
 import { engine } from '../engine';
 import { db } from '../io/db';
 import { alarm } from '../core/live';
+import { chosenOf } from '../core/channels';
 import { shown, type Def } from '../core/obd';
 import { Btn, C, Card, Item, num, Page, Row, SERIES, T, useLow, useNav, useTick } from '../ui/kit';
 import { Chart } from '../ui/Chart';
-import { PickChannels, PickOne } from '../ui/DataView';
+import { OwnCharts, ownScale, PickChannels, Together } from '../ui/DataView';
 import { S, SU, useDb } from '../ui/parts';
 import { BMW_MUTE, CarDataScreen, OLD_ONLY, openFaults } from './CarData';
 import { CameraScreen } from './Video';
@@ -19,17 +20,20 @@ export const showValue = (d: Def, v: number) => { const s = sh(d); return Number
 export function LiveScreen() {
   useTick(10); useDb();
   const e = engine, nav = useNav(), low = useLow(), width = useWindowDimensions().width, wide = !low && width > 600;
-  const [focus, setFocus] = useState('speed'), [peaks, setPeaks] = useState(false);
+  const [peaks, setPeaks] = useState(false);
   if (!e.source) return <Welcome />;
-  const defs = e.liveDefs, dash = e.dash.map((id) => defs.find((d) => d.id === id)).filter((d) => !!d), rpm = e.rpm, gear = e.value('gear'), f = defs.find((d) => d.id === focus) ?? defs[0];
-  const hist = e.tail(f.id, 30), s = sh(f), end = hist.t[hist.t.length - 1] ?? 0, live = e.fresh;
-  const edit = () => nav.push('Gauges', <PickChannels title="Gauges, in this order" all={defs.map((d) => ({ ...d, t: [], v: [], car: !!d.req }))} get={() => e.dash} set={(x) => db.set({ dash: x })} reset={() => db.set({ dash: [] })} note={e.fixedCar ? OLD_ONLY : undefined} />);
+  const defs = e.liveDefs, dash = e.dash.map((id) => defs.find((d) => d.id === id)).filter((d) => !!d), rpm = e.rpm, gear = e.value('gear'); 
+  const all = defs.map((d) => ({ ...d, t: [], v: [], car: !!d.req })), graphs = () => chosenOf('live', all, db.settings.views.live), on = graphs(), live = e.fresh;
+  const setGraphs = (live: string[]) => db.set({ views: { ...db.settings.views, live } });
+  // a tap puts a signal in the graphs or takes it out; one always stays
+  const flip = (id: string) => { const n = on.includes(id) ? on.filter((x) => x !== id) : [...on, id]; if (n.length) setGraphs(n); };
+  const edit = () => nav.push('Gauges', <PickChannels title="Gauges, in this order" all={all} get={() => e.dash} set={(x) => db.set({ dash: x })} reset={() => db.set({ dash: [] })} note={e.fixedCar ? OLD_ONLY : undefined} />);
   const rest = e.car.list.filter((d) => !e.dash.includes(d.id) && Number.isFinite(e.value(d.id)));
   return (
     <Page>
       {low && Number.isFinite(rpm) ? <Rpm rpm={rpm} /> : null}
       <View style={low ? { flexDirection: 'row', alignItems: 'center', gap: 12 } : null}>
-      <Pressable accessibilityRole="button" accessibilityLabel="Speed, show its chart" onPress={() => setFocus('speed')} style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', marginBottom: 4, ...(low ? { width: '38%' } : {}) }}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Speed, in the graphs or not" onPress={() => flip('speed')} style={{ flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'center', marginBottom: 4, ...(low ? { width: '38%' } : {}) }}>
         {!Number.isFinite(gear) ? <View style={{ width: 44 }} /> : <View style={{ width: 70, alignItems: 'center', paddingBottom: 16 }}><Text style={[num, { fontSize: 44 }]}>{gear > 0 ? gear : '–'}</Text><Text style={T.dim}>gear</Text></View>}
         <Text testID="speed" style={[num, { fontSize: 104, lineHeight: 116, textAlign: 'center' }]}>{live ? S(e.speed, 0) : '--'}</Text>
         <Text style={[T.dim, { width: Number.isFinite(gear) ? 70 : 44, paddingLeft: 6, paddingBottom: 24 }]}>{SU()}</Text>
@@ -39,7 +43,7 @@ export function LiveScreen() {
         {dash.map((d) => {
           const v = e.value(d.id), p = e.peak(d.id), bad = alarm(d.id, v, rpm);
           return (
-            <Pressable key={d.id} accessibilityRole="button" accessibilityLabel={`${d.label}, show its chart`} onPress={() => setFocus(d.id)} style={{ flexGrow: 1, flexBasis: wide ? '18%' : '30%', backgroundColor: bad ? '#5c2226' : C.card, borderRadius: 12, padding: 10, borderWidth: 1.5, borderColor: focus === d.id ? C.accent : 'transparent' }}>
+            <Pressable key={d.id} accessibilityRole="button" accessibilityLabel={`${d.label}, in the graphs or not`} accessibilityState={{ selected: on.includes(d.id) }} onPress={() => flip(d.id)} style={{ flexGrow: 1, flexBasis: wide ? '18%' : '30%', backgroundColor: bad ? '#5c2226' : C.card, borderRadius: 12, padding: 10, borderWidth: 1.5, borderColor: on.includes(d.id) ? C.accent : 'transparent' }}>
               <Text style={{ color: C.dim, fontSize: 12 }} numberOfLines={1}>{d.label}</Text>
               <Text style={[num, { fontSize: 27 }]} numberOfLines={1} adjustsFontSizeToFit>{showValue(d, v)}<Text style={{ fontSize: 12, color: C.dim }}> {sh(d).unit}</Text></Text>
               {peaks ? <Text style={[T.dim, { fontSize: 11, fontVariant: ['tabular-nums'] }]} numberOfLines={1}>{p ? `${showValue(d, p.lo)} to ${showValue(d, p.hi)}` : ' '}</Text> : null}
@@ -57,11 +61,15 @@ export function LiveScreen() {
         {e.car.on && !e.fixedCar ? <Btn small title="Fault codes" onPress={() => openFaults(nav)} /> : null}
       </Row>
       <Card>
-        <Chart title={`${f.label}, last 30 s`} lines={[{ label: f.label, color: SERIES[0], x: hist.t.map((t) => t - end), y: hist.v.map((v) => v * s.k + s.o) }]} unit={s.unit} digits={s.digits} xUnit="s" height={150} win={[-30, 0]}
-          right={<Btn small title="Choose signal" onPress={() => nav.push('Signal', <PickOne all={defs.map((d) => ({ ...d, t: [], v: [], car: !!d.req }))} value={f.id} onPick={setFocus} />)} />} />
+        <Row style={{ marginBottom: 6 }}>
+          <Btn small kind="main" title="Choose signals" onPress={() => nav.push('Signals', <PickChannels title="Shown, from top to bottom" all={all} get={graphs} set={setGraphs} reset={() => { const v = { ...db.settings.views }; delete v.live; db.set({ views: v }); }} />)} />
+          {on.length > 1 ? <Together /> : null}
+        </Row>
+        <Text style={[T.dim, { marginBottom: 8 }]}>Last 30 seconds. Tap a value above to add or remove it.</Text>
+        <LiveCharts list={on.map((id) => defs.find((d) => d.id === id)!)} />
       </Card>
       {rest.length ? <Card title="Also from the car" right={<Btn small title="Add all" onPress={() => db.set({ dash: [...e.dash, ...rest.map((d) => d.id)] })} />}>
-        {rest.map((d) => <Item key={d.id} title={d.label} right={`${showValue(d, e.value(d.id))} ${sh(d).unit}`} onPress={() => setFocus(d.id)} />)}
+        {rest.map((d) => <Item key={d.id} title={d.label} right={`${showValue(d, e.value(d.id))} ${sh(d).unit}`} mark={on.includes(d.id) ? C.accent : C.line} onPress={() => flip(d.id)} />)}
       </Card> : null}
       <Card title="Grip"><LiveG /></Card>
       {!e.car.linked && e.source.kind === 'board' ? <Card title="Engine data">
@@ -72,6 +80,14 @@ export function LiveScreen() {
       {e.error ? <Text style={{ color: C.bad }}>{e.error}</Text> : null}
     </Page>
   );
+}
+
+/** The last half minute of each. All end at the same moment, so what happened together stands together. */
+function LiveCharts({ list }: { list: Def[] }) {
+  const e = engine, h = list.map((d) => e.tail(d.id, 30)), end = Math.max(...h.map((x) => x.t[x.t.length - 1] ?? -Infinity)), win: [number, number] = [-30, 0], many = list.length;
+  const x = h.map((q) => q.t.map((t) => t - end));
+  if (many > 1 && db.settings.together) return <OwnCharts xUnit="s" win={win} lines={list.map((d, k) => { const p = e.peak(d.id); let lo = p?.lo ?? Infinity, hi = p?.hi ?? -Infinity; for (const v of h[k].v) if (Number.isFinite(v)) { lo = Math.min(lo, v); hi = Math.max(hi, v); } return ownScale(d, k, x[k], h[k].v, lo, hi, e.value(d.id)); })} />;
+  return <>{list.map((d, k) => { const s = sh(d), last = k === many - 1; return <Chart key={d.id} title={d.label} lines={[{ label: d.label, color: SERIES[0], x: x[k], y: h[k].v.map((v) => v * s.k + s.o), now: `${showValue(d, e.value(d.id))} ${s.unit}` }]} unit={s.unit} digits={s.digits} xUnit="s" height={many === 1 ? 150 : last ? 116 : 96} noX={!last} win={win} />; })}</>;
 }
 
 function Rpm({ rpm }: { rpm: number }) {

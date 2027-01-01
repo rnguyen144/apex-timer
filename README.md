@@ -57,7 +57,7 @@ Five tabs: **Live**, **Timing** (runs and laps), **Logs**, **Map**, **Setup**. T
 | Laps | Circuit or point to point, sectors, live gap to a reference lap, predicted time, ideal lap, best rolling lap. The reference is your best, or any saved lap, also a friend's |
 | Tracks | Search by name with the shape from OpenStreetMap, set the line where you drive, or place lines on a recorded drive. Old drives can be timed again with new lines |
 | Compare | 2 to 4 runs or laps: tables, speed, time gap, any engine channel on top of each other, map, grip circle |
-| Replay | Side by side on the map or in 3D, Â¼ to 5 times speed, with charts of any signals you choose moving along, from the car too |
+| Replay | Side by side on the map or in 3D, Â¼ to 5 times speed, with charts of any signals you choose moving along, from the car too, each on its own or together in one graph. The Live tab graphs several signals the same way |
 | Map | Live position and trail, saved drives, satellite or street, works offline once saved |
 | Video | Film with live numbers, or add GoPro/DJI/phone video. GoPro files line up by themselves. Plays back with speed, g, rpm, timer and track map |
 | GoPro | With a camera board: start and stop, battery and card, recording by itself for runs, laps or drives, and the live picture with the numbers over it |
