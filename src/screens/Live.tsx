@@ -9,7 +9,7 @@ import { Btn, C, Card, Item, num, Page, Row, SERIES, T, useLow, useNav, useTick 
 import { Chart } from '../ui/Chart';
 import { PickChannels } from '../ui/DataView';
 import { S, SU, useDb } from '../ui/parts';
-import { CarDataScreen, FaultsScreen, OLD_ONLY } from './CarData';
+import { BMW_MUTE, CarDataScreen, OLD_ONLY, openFaults } from './CarData';
 import { CameraScreen } from './Video';
 import { GoProBtn } from './GoPro';
 
@@ -54,7 +54,7 @@ export function LiveScreen() {
         {peaks ? <Btn small title="Reset peaks" onPress={() => e.resetPeaks()} /> : null}
         <Btn small title="Film" onPress={() => nav.push('Camera', <CameraScreen />)} />
         <GoProBtn small />
-        {e.car.on && !e.fixedCar ? <Btn small title="Fault codes" onPress={() => nav.push('Fault codes', <FaultsScreen />)} /> : null}
+        {e.car.on && !e.fixedCar ? <Btn small title="Fault codes" onPress={() => openFaults(nav)} /> : null}
       </Row>
       <Card>
         <Chart title={`${f.label}, last 30 s`} lines={[{ label: f.label, color: SERIES[0], x: hist.t.map((t) => t - end), y: hist.v.map((v) => v * s.k + s.o) }]} unit={s.unit} digits={s.digits} xUnit="s" height={150} win={[-30, 0]} />
@@ -67,6 +67,7 @@ export function LiveScreen() {
         <Text style={[T.dim, { marginBottom: 10 }]}>Plug the OBD board into the car and it joins by itself: engine speed, throttle, temperatures and more, on every chart.</Text>
         <Btn small style={{ alignSelf: 'flex-start' }} title="How to set it up" onPress={() => nav.push('Car data', <CarDataScreen />)} />
       </Card> : null}
+      {e.bmw && e.car.on && e.own.mixed ? <Text style={{ color: C.warn, marginBottom: 8 }}>{BMW_MUTE}</Text> : null}
       {e.error ? <Text style={{ color: C.bad }}>{e.error}</Text> : null}
     </Page>
   );

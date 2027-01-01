@@ -1,7 +1,9 @@
 // The live side of the app: GPS source -> drag detector / lap timer -> saved recordings.
 // It runs whatever screen is open; screens read it several times a second.
 import * as Speech from 'expo-speech';
-import { broadcast, bytes, chosen, fromCar, toCar, defsFor, dtcs, plan, pollText, sum, supported, vinOf, own, type CarObd, type Def } from './core/obd';
+import { OwnFirst } from './core/ownfirst';
+import { mixedDefs, ownDefs, pairUp, type Poll } from './core/obd';
+import { broadcast, bytes, chosen, decode, fromCar, toCar, defsFor, dtcs, plan, pollText, sum, supported, vinOf, own, type CarObd, type Def } from './core/obd';
 import { CarData, parseCar } from './core/cardata';
 import { MAPACHE, MAPACHE_POLLS } from './core/mapache';
 import { AutoFilm, CamLink } from './core/camera';
@@ -109,7 +111,7 @@ class Engine {
     log.add('source', kind);
     this.fixedCar = kind === 'mapache';
     if (kind === 'board' || kind === 'phone' || kind === 'mapache') { if (db.settings.source !== kind) db.set({ source: kind }); }
-    this.car.clear(); this.cam.clear(); this.base.clear(); this.base.setDefs([...BASE], []); this.carKey = ''; this.scanned = ''; this.lead = []; this.setCar();
+    this.car.clear(); this.cam.clear(); this.base.clear(); this.base.setDefs([...BASE], []); this.carKey = ''; this.scanned = ''; this.own.reset(); this.duo.clear(); this.tried.clear(); this.lead = []; this.setCar();
     this.det.reset();
     this.trail.clear(); this.pos.reset(); this.fixT = NaN; this.recent = []; this.times = []; this.last = null; this.wallOff = NaN; this.live = [];
     this.dropImu();
@@ -265,18 +267,51 @@ class Engine {
 
   // ---- car: the board asks, the app says what
   private setCar() {
-    const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single, o?.std, db.settings.poll]);
+    const o = db.car.obd, key = db.car.id + JSON.stringify([o?.profile, o?.pids, o?.chans, o?.custom, o?.single, o?.std, db.settings.poll, this.ownOnly, this.own.mixed, [...this.duo]]);
     if (key === this.carKey) return;
     this.carKey = key;
     if (this.fixedCar) { this.car.setDefs(MAPACHE, MAPACHE_POLLS); return; }
-    const defs = chosen(o), hz = db.settings.poll, polls = plan(defs, o, hz);
+    const hz = db.settings.poll;
+    if (this.ownOnly) {
+      const defs = ownDefs(o), polls = this.polls = pairUp(plan(defs, o, hz), this.duo, this.car.good);
+      this.car.setDefs(defs, polls); this.std = o?.std ?? broadcast(''); this.carText = pollText(polls); this.carSent = 0;
+      return;
+    }
+    const defs = this.bmw ? mixedDefs(o) : chosen(o), polls = this.polls = plan(defs, o, hz);
     this.car.setDefs(defs, polls);
     // before the car has said what it supports, ask only for what practically every car has
-    this.std = o?.std ?? '';
+    this.std = o?.std ?? (this.bmw ? broadcast('') : '');
     this.carText = toCar(pollText(o?.pids ? polls : plan(defs.filter((d) => ['rpm', 'throttle', 'coolant', 'iat'].includes(d.id) || d.tx !== '0'), o, hz)), this.std);
     this.carSent = 0;
   }
   private carTime = (us: number) => (this.fixedCar || this.source?.kind.startsWith('demo') ? us / 1e6 : this.clock.ok ? this.clock.at(us, this.nav.latency) : NaN);
+  /** A BMW answers its own questions or the standard ones: its own come first, which bring the standard values too. */
+  readonly own = new OwnFirst();
+  polls: Poll[] = [];
+  get bmw() { return !this.fixedCar && db.car.obd?.profile === 'f30'; }
+  get ownOnly() { return this.bmw && !this.own.mixed; }
+  /** Computers that take two questions in one, and those that were tried. */
+  private duo = new Set<string>(); private tried = new Set<string>(); private trying = false;
+  private bmwStep() {
+    const was = this.own.mixed;
+    this.own.step(Date.now(), this.car.status.state === 'ok', this.car.heard.get('6F112') ?? NaN);
+    if (this.own.mixed !== was) { log.add('car', this.own.mixed ? 'engine computer silent: standard questions' : 'asking BMW\'s own questions only'); this.setCar(); }
+    for (const p of this.polls) if (p.req.length === 10 && this.duo.has(p.tx) && this.car.dead.has(`${p.tx}/${p.req}`)) { this.duo.delete(p.tx); log.add('car', `${p.tx} no longer takes two at once`); this.setCar(); break; }
+    if (this.ownOnly && this.car.on && !this.trying) void this.tryTwo();
+  }
+  private async tryTwo() {
+    for (const tx of this.car.heard.keys()) {
+      const a = this.polls.filter((p) => p.tx === tx && p.req.length === 6 && this.car.good.has(`${tx}/${p.req}`));
+      if (this.tried.has(tx) || a.length < 2) continue;
+      this.trying = true; this.tried.add(tx);
+      const req = a[0].req + a[1].req.slice(2), b = await this.ask(tx, a[0].rx, req), n = b ? new Set(decode(req, b, this.car.list).map((x) => x.def.req)).size : 0;
+      log.add('car', `two at once ${tx} ${req}: ${b ? b.map((x) => x.toString(16).padStart(2, '0')).join('') : 'no answer'} ${n}`);
+      // wait until every question had its turn, so that the list is changed once
+      if (n === 2) { await new Promise((r) => setTimeout(r, 3000)); this.duo.add(tx); this.setCar(); }
+      this.trying = false;
+      return;
+    }
+  }
   /** Where standard questions go when the engine computer doesn't take them itself. */
   private std = '';
   private onCar(l: string) {
@@ -285,9 +320,10 @@ class Engine {
     if (!l.includes(' fw=')) return;
     parseCar(l, this.car.status);
     if (this.fixedCar) return;
+    if (this.bmw) this.bmwStep();
     const now = Date.now(), want = sum(this.carText);
     if (this.car.status.cfg !== want && now - this.carSent > 2500) { this.carSent = now; this.source?.send(`XP${want};${this.carText}\n`); }
-    if (this.car.status.state === 'ok' && !db.car.obd?.pids && this.scanned !== db.car.id && !this.scanning) { this.scanned = db.car.id; void this.scan(); }
+    if (this.car.status.state === 'ok' && !this.ownOnly && !db.car.obd?.pids && this.scanned !== db.car.id && !this.scanning) { this.scanned = db.car.id; void this.scan(); }
   }
   /** How often to read the car, times a second; 0 = as often as possible. */
   get pollHz() { return db.settings.poll ?? (this.fixedCar ? 10 : 0); }

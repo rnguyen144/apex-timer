@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { bytes, chosen, customDef, customProblem, decode, defsFor, dtcs, plan, pollText, positive, PROFILES, shown, STD, sum, supported, vinOf, type Custom } from '../src/core/obd.ts';
 import { CarData, chAt, parseCar } from '../src/core/cardata.ts';
 import { SimObd } from '../src/core/simcar.ts';
-import { broadcast, fromCar, toCar } from '../src/core/obd.ts';
+import { OwnFirst } from '../src/core/ownfirst.ts';
+import { broadcast, fromCar, mixedDefs, ownDefs, pairUp, toCar } from '../src/core/obd.ts';
 import { hostFor, statLines, MapacheLink, MAPACHE, MAPACHE_POLLS } from '../src/core/mapache.ts';
 
 const near = (a: number, b: number, tol: number, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what}: got ${a}, want ${b}`);
@@ -154,4 +155,26 @@ test('BMW answers of a real car, parked', () => {
   near(v('boost', '624205324D'), 100.6, 0.1); near(v('oil', '62440803AC'), 94, 0.1); near(v('oilp', '62586F0CDF'), 3.295, 1e-3); assert.equal(v('egstq', '62442FFFF3'), -13);
   near(v('tp0', '62DC9824F9143B00FC0816150921020200000000000000FFFF6B0308FFFF0000'), 2.3, 1e-3); assert.equal(v('tt0', '62DC9824F9143B00FC0816150921020200000000000000FFFF6B0308FFFF0000'), 22);
   for (const id of ['tp0', 'tt0']) assert.ok(!Number.isFinite(v(id, '62DC9824F9143B009C187F150921020200000000030000FFFF6B03FFFFFF0000') ?? NaN), id);
+});
+
+test('BMW: its own questions bring the standard values, two in one', () => {
+  const o = { profile: 'f30', pids: ['0C'] }, defs = ownDefs(o), one = plan(defs, o);
+  assert.ok(defs.every((d) => d.tx !== '0')); for (const id of ['rpm', 'throttle', 'carspeed', 'map', 'load', 'coolant', 'iat', 'volts', 'f30.boost', 'f30.wfl']) assert.ok(defs.some((d) => d.id === id), id);
+  const b = new SimObd(), d = new CarData(), run = (p: typeof one, t0: number) => { const text = pollText(p); d.setDefs(defs, p); b.command(`P${sum(text)};${text}`); for (let t = t0; t < t0 + 6; t += 0.05) for (const l of b.tick(t, 0, 0)) if (l[0] === 'O') d.line(l, (us) => us / 1e6); };
+  b.bmw = true; run(one, 0); near(d.get('rpm'), 780, 5); near(d.get('oil'), 94, 1e-6); near(d.get('coolant'), 94.5, 1e-6); near(d.get('volts'), 14.2, 1e-6); assert.ok(d.heard.has('6F112'));
+  const two = pairUp(one, new Set(['6F112']), d.good), long = two.filter((p) => p.req.length === 10);
+  assert.ok(long.length >= 2 && two.length < one.length && long.every((p) => p.req.length <= 12)); assert.ok(one.every((p) => p.req.length === 6), 'the single list is left as it was');
+  d.now.clear(); run(two, 6); near(d.get('rpm'), 780, 5); near(d.get('volts'), 14.2, 1e-6); near(d.get('throttle'), 13, 2); assert.ok(![...d.dead].some((k) => k.length === 16));
+  // the number of the second value also turns up inside the first one's bytes
+  const x = defs.filter((e) => e.id === 'rpm' || e.id === 'throttle'); assert.deepEqual(decode('2248074600', bytes('62480746004600' + '0680')!, x).map((r) => [r.def.id, r.v]), [['rpm', 8960], ['throttle', 13]]);
+  assert.deepEqual(decode('2248074600', bytes('7F2213')!, x), []);
+  assert.ok(mixedDefs({ ...o, chans: ['f30.boost'], pids: ['0C', '0D', '11'] }).some((e) => e.id === 'rpm') === false); assert.ok(mixedDefs({ ...o, chans: ['rpm', 'f30.boost'], pids: ['0C', '0D', '11'] }).some((e) => e.id === 'rpm' && e.tx === '0'));
+});
+test('BMW: standard questions only when its own stay unanswered', () => {
+  const w = new OwnFirst(); let t = 0; const go = (s: number, ok: boolean, heard: () => number) => { for (let i = 0; i < s; i++) w.step(t += 1000, ok, heard()); };
+  go(60, true, () => t); assert.equal(w.mixed, false);
+  const last = t; go(22, true, () => last); assert.equal(w.mixed, false, 'a pause the board makes itself'); go(8, true, () => last); assert.equal(w.mixed, true);
+  go(2, false, () => last); assert.equal(w.mixed, true, 'a short drop'); go(3, false, () => last); assert.equal(w.mixed, false, 'ignition off: try again');
+  go(5, true, () => last); assert.equal(w.mixed, false); go(4, true, () => last); assert.equal(w.mixed, true);
+  w.reset(); for (let i = 0; i < 5; i++) { go(4, true, () => NaN); go(1, false, () => NaN); } assert.equal(w.mixed, true, 'the board losing the car in between doesn\'t start it over');
 });

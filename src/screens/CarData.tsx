@@ -3,35 +3,44 @@ import React, { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
 import { engine } from '../engine';
 import { db, newId } from '../io/db';
-import { chosen, customProblem, dtcText, plan, PROFILES, type Custom, type Def } from '../core/obd';
+import { chosen, customProblem, hasTwin, dtcText, plan, PROFILES, type Custom, type Def } from '../core/obd';
 import { attempt, Btn, C, Card, confirm, Empty, Field, Item, num, Page, Row, say, Seg, Stat, T, Toggle, useNav, useTick } from '../ui/kit';
 import { shareText } from '../io/files';
 import { useDb } from '../ui/parts';
 import { showValue } from './Live';
 import { shown } from '../core/obd';
 
+/** A BMW's engine computer answers standard questions only. */
+export const BMW_MUTE = 'The engine computer isn\'t answering BMW\'s own questions, so boost, torque, oil and the like are missing. Switch the ignition off for 15 seconds, then start again with both boards plugged in.';
 /** The old firmware's limit, in words. */
 export const OLD_ONLY = 'The OBD board\'s old firmware reads seven values: rpm, speed, throttle, engine load, coolant, intake air and manifold pressure. BMW, Porsche and other values need the Apex firmware on it.';
 const RATES: [number, string][] = [[2, '2'], [5, '5'], [10, '10'], [20, '20'], [0, 'Fastest']];
 
+/** In a BMW, reading the codes costs its own values until the ignition has been off. */
+export function openFaults(nav: ReturnType<typeof useNav>) {
+  const go = () => nav.push('Fault codes', <FaultsScreen />);
+  if (engine.ownOnly) confirm('Read fault codes?', 'After that this BMW may stop sending boost, torque, oil and the like until the ignition has been off for 15 seconds.', 'Read', go); else go();
+}
+
 export function CarDataScreen() {
   useTick(3); useDb();
   const nav = useNav(), e = engine, c = e.car, s = c.status, car = db.car, o = car.obd, [busy, setBusy] = useState(false);
-  const all = e.allDefs, on = chosen(o), ids = on.map((d) => d.id), polls = plan(on, o, db.settings.poll), groups = [...new Set(all.map((d) => d.group))];
+  const all = e.allDefs, on = chosen(o), ids = on.map((d) => d.id), polls = e.bmw ? e.polls : plan(on, o, db.settings.poll), groups = [...new Set(all.map((d) => d.group))];
   const set = (x: string[]) => e.saveObd({ chans: x }), flip = (d: Def) => set(ids.includes(d.id) ? ids.filter((x) => x !== d.id) : [...ids, d.id]);
   const scan = async () => { setBusy(true); const m = await e.scan(); setBusy(false); if (m) say('Not done', m); };
   const [head, sub] = e.fixedCar ? !c.linked ? ['Looking for the Mapache board', 'Join its Wi-Fi network "Mapache" and plug the board into the car.'] : s.state !== 'ok' ? ['Looking for the engine computer', 'The ignition has to be on. It tries again every few seconds.'] : [`${s.rate} answers a second`, `${OLD_ONLY} So do fault codes.`]
     : !c.linked ? ['The OBD board isn\'t connected', 'Flash XIAO-C6-Apex-OBD onto the OBD board and plug it into the car. It finds the GPS board by itself; that one needs firmware 1.4 or newer.']
     : s.state === 'wait' ? ['Linked. The car is asleep', 'Switch the ignition on.'] : s.state === 'search' ? ['Looking for the engine computer', 'It takes a few seconds. The ignition has to be on.']
-    : [`${s.rate} answers a second`, `${polls.length} requests bring ${on.length} values. Fewer values come more often.`];
+    : [`${s.rate} answers a second`, `${polls.length} requests bring ${e.bmw ? c.list.length : on.length} values. Fewer values come more often.`];
   return (
     <Page>
       <Card title={car.name}>
         <Text style={[T.big, { color: s.state === 'ok' && c.linked ? C.good : C.text }]}>{head}</Text>
         <Text style={[T.dim, { marginBottom: 10 }]}>{sub}</Text>
+        {e.bmw && c.on && e.own.mixed ? <Text style={{ color: C.warn, marginBottom: 10 }}>{BMW_MUTE}</Text> : null}
         <Row>
-          <Btn small title="Fault codes" kind="main" disabled={!c.on || e.fixedCar} onPress={() => nav.push('Fault codes', <FaultsScreen />)} />
-          <Btn small title={busy || e.scanning ? 'Asking the car' : 'Ask what the car has'} disabled={!c.on || busy || e.scanning || e.fixedCar} onPress={scan} />
+          <Btn small title="Fault codes" kind="main" disabled={!c.on || e.fixedCar} onPress={() => openFaults(nav)} />
+          <Btn small title={busy || e.scanning ? 'Asking the car' : 'Ask what the car has'} disabled={!c.on || busy || e.scanning || e.fixedCar || e.ownOnly} onPress={scan} />
         </Row>
         {o?.pids ? <Text style={[T.dim, { marginTop: 10 }]}>{all.filter((d) => d.tx === '0' && d.req.startsWith('01')).length} standard values found{o.vin ? `. VIN ${o.vin}` : ''}{o.gears ? `. ${o.gears.length} gears learned` : ''}</Text> : null}
         {o?.gears ? <Btn small title="Learn the gears again" style={{ alignSelf: 'flex-start', marginTop: 8 }} onPress={() => e.saveObd({ gears: undefined })} /> : null}
@@ -49,7 +58,7 @@ export function CarDataScreen() {
         {o?.profile === 'f30' && /^obd-1\.0/.test(s.fw) ? <Text style={{ color: C.warn }}>The OBD board has firmware 1.0, which can't ask a BMW's computers. Flash 1.1.</Text> : null}
       </Card>
       {e.fixedCar ? null : <>
-      {groups.map((g) => <Card key={g} title={g}>{all.filter((d) => d.group === g).map((d) => { const use = ids.includes(d.id), dead = use && !e.fixedCar && c.dead.has(`${d.tx}/${d.req}`); return <Toggle key={d.id} label={d.label} sub={!use ? undefined : dead ? 'The car doesn\'t answer this' : c.on && Number.isFinite(c.get(d.id)) ? `${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}` : undefined} value={use} onChange={() => flip(d)} />; })}</Card>)}
+      {groups.map((g) => <Card key={g} title={g}>{all.filter((d) => d.group === g).map((d) => { const use = ids.includes(d.id), dead = use && !e.fixedCar && c.dead.has(`${d.tx}/${d.req}`); return <Toggle key={d.id} label={d.label} sub={!use ? undefined : e.ownOnly && d.tx === '0' && !hasTwin(d.id) ? 'Not available together with BMW\'s own values' : dead ? 'The car doesn\'t answer this' : c.on && Number.isFinite(c.get(d.id)) ? `${showValue(d, c.get(d.id))} ${shown(d.unit, d.digits, db.settings.units).unit}` : undefined} value={use} onChange={() => flip(d)} />; })}</Card>)}
       <Row style={{ marginBottom: 12 }}>
         <Btn small title="The usual ones" onPress={() => e.saveObd({ chans: undefined })} />
         <Btn small title="All" onPress={() => set(all.map((d) => d.id))} />

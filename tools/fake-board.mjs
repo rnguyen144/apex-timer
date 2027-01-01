@@ -13,7 +13,7 @@ import { mounting, simDrag, simImu, simLaps, simTown, toLine } from '../src/core
 const kind = process.argv[2] ?? 'drag', port = Number(process.argv[3] ?? 81);
 const speed = Number(process.argv[4] ?? 1), askew = mounting(70, 12, -20);
 let fast = true, aidOk = 0;
-const obd = new SimObd(); obd.shy = !!process.env.SHY;
+const obd = new SimObd(); obd.shy = !!process.env.SHY; obd.bmw = !!process.env.BMW; obd.deaf = process.env.BMW === 'deaf';
 const clients = new Set();
 const frame = (text) => {
   const p = Buffer.from(text), h = p.length < 126 ? Buffer.from([0x81, p.length]) : Buffer.from([0x81, 126, p.length >> 8, p.length & 255]);

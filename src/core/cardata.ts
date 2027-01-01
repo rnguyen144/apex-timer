@@ -1,5 +1,5 @@
 // Live values from the car: the newest of each, and a history that recordings take their part from.
-import { bytes, decode, type Def, type Poll, positive } from './obd.ts';
+import { singles, bytes, decode, type Def, type Poll, positive } from './obd.ts';
 import { interp } from './trace.ts';
 
 /** A value over time as kept in a recording. t is GPS time, s; v is in `unit`; NaN = nothing came for a while. */
@@ -17,6 +17,9 @@ export class CarData {
   readonly max = new Map<string, { hi: number; lo: number }>();
   /** Requests of the list that the car doesn't answer. */
   readonly dead = new Set<string>();
+  /** Single questions that were answered, and when each computer last answered one of the maker's questions (ms). */
+  readonly good = new Set<string>();
+  readonly heard = new Map<string, number>();
   /** Raw answers to single questions, by tx/request. */
   onAnswer: ((tx: string, req: string, b: number[] | null) => void) | null = null;
   private hist = new Map<string, Hist>();
@@ -26,7 +29,7 @@ export class CarData {
 
   setDefs(defs: Def[], polls: Poll[]) {
     this.defs = defs; this.byReq.clear();
-    for (const p of polls) this.byReq.set(`${p.tx}/${p.req}`, p.tx === '0' && p.req.startsWith('01') ? defs.filter((d) => d.len) : defs.filter((d) => d.tx === p.tx && d.req === p.req));
+    for (const p of polls) this.byReq.set(`${p.tx}/${p.req}`, p.tx === '0' && p.req.startsWith('01') ? defs.filter((d) => d.len) : defs.filter((d) => d.tx === p.tx && singles(p.req).includes(d.req)));
     for (const id of [...this.now.keys()]) if (!defs.some((d) => d.id === id)) this.now.delete(id);
     this.dead.clear();
   }
@@ -46,8 +49,9 @@ export class CarData {
     const defs = this.byReq.get(key);
     if (!defs) return true;
     if (!good) { this.dead.add(key); return true; }
-    this.dead.delete(key);
+    this.dead.delete(key); for (const q of singles(req)) { this.dead.delete(`${tx}/${q}`); this.good.add(`${tx}/${q}`); }
     const t = time(Number(us)), at = Date.now();
+    if (tx !== '0') this.heard.set(tx, at);
     for (const { def, v } of decode(req, b, defs)) this.put(def, v, t, at);
     return true;
   }
@@ -78,7 +82,7 @@ export class CarData {
     return { t: h.t.slice(i), v: h.v.slice(i) };
   }
   resetPeaks() { this.max.clear(); }
-  clear() { this.now.clear(); this.max.clear(); this.hist.clear(); this.dead.clear(); this.keepFrom = Infinity; this.status = { fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0 }; }
+  clear() { this.now.clear(); this.max.clear(); this.hist.clear(); this.dead.clear(); this.good.clear(); this.heard.clear(); this.keepFrom = Infinity; this.status = { fw: '', state: 'nolink', bus: '', rate: 0, cfg: '', at: 0, errors: 0 }; }
 
   /** The part between two moments, for a recording. Points that say nothing new are left out. */
   slice(t0: number, t1: number, minStep = 0): Channels | undefined {

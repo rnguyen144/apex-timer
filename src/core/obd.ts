@@ -5,6 +5,8 @@ import { FT, MILE, type Units } from './units.ts';
 export type Rate = 'fast' | 'mid' | 'slow';
 /** One value to read. `req` is what to send (hex); the answer's payload, header bytes taken off, goes to `dec`. */
 export interface Def {
+  /** The answer has at least this many bytes. */
+  least?: number;
   id: string; label: string; unit: string; digits: number; group: string; rate: Rate;
   tx: string; rx: string; req: string;
   /** Mode 01 only: bytes this PID answers with. */
@@ -87,7 +89,7 @@ const P987: Def[] = [
 // Checked on 31 December 2026 with a parked 2016 328i GT: the answers make sense, except that 56D7 and 59D4 are refused. Left out after that: 586A,
 // called battery voltage, which gave over 500 V.
 const bm = (ecu: string, did: string, id: string, label: string, unit: string, digits: number, group: string, rate: Rate, at: number, n: number, k: number, o = 0, kind: '' | 's' | 'le' = ''): Def =>
-  ({ id: 'f30.' + id, label, unit, digits, group, rate, tx: '6F1' + ecu, rx: `6${ecu}F1`, req: '22' + did, dec: (b) => {
+  ({ id: 'f30.' + id, label, unit, digits, group, rate, tx: '6F1' + ecu, rx: `6${ecu}F1`, req: '22' + did, least: at + n, dec: (b) => {
     if (b.length < at + n) return NaN;
     let v = 0;
     for (let i = 0; i < n; i++) v = v * 256 + b[at + (kind === 'le' ? n - 1 - i : i)];
@@ -130,6 +132,29 @@ const BMW: Def[] = [
     bm(DSC, 'DC' + (0x98 + i).toString(16).toUpperCase(), 'tt' + i, `Tyre temperature ${w}`, '°C', 0, 'Tyres', 'slow', 7, 1, 1, 0, 's'),
   ].map((d): Def => ({ ...d, dec: (b) => (b[7] === 127 ? NaN : d.dec(b)) }))),          // 127 °C and 6.3 bar: nothing heard from that wheel yet
 ];
+/** Standard values as BMW's own questions bring them, by the same id, so that gauges, charts and alarms don't care where a value comes from. */
+const TWINS: Def[] = ([
+  ['rpm', '4807', 2, 0.5, 0, 's', 'fast'], ['throttle', '4600', 2, 1 / 128, 0, 's', 'fast'], ['pedal', '480B', 2, 0.01220703125, 0, 's', 'mid'], ['carspeed', '4AB1', 2, KMH, 0, '', 'mid'],
+  ['map', '4A2D', 2, 1 / 128, 0, '', 'mid'], ['ign', '4A49', 2, 0.1, 0, 's', 'mid'], ['load', '5813', 1, 0.75, 0, '', 'mid'], ['lam1', '5889', 2, 0.000244144350347, 0, '', 'mid'],
+  ['coolant', '4300', 1, 0.75, -48, '', 'slow'], ['oil', '4408', 2, 0.1, 0, '', 'slow'], ['iat', '580F', 1, 0.75, -48, '', 'slow'], ['volts', '5853', 2, 0.001, 0, '', 'slow'],
+] as [string, string, number, number, number, '' | 's', Rate][]).map(([id, did, n, k, o, kind, rate]) => { const d = STD.find((x) => x.id === id)!; return { ...bm(DME, did, id, d.label, d.unit, d.digits, d.group, rate, 0, n, k, o, kind), id }; });
+/** What to ask a BMW when no standard question may be sent: the maker's values chosen, and the standard ones it has its own question for. */
+export const ownDefs = (o: CarObd | undefined): Def[] => chosen({ ...o, pids: undefined }).map((d) => (d.tx === '0' ? TWINS.find((x) => x.id === d.id) : d)).filter((d) => !!d);
+export const hasTwin = (id: string) => TWINS.some((d) => d.id === id);
+/** What to ask it along with standard questions, when its own stay unanswered: the basics are in, whatever was chosen. */
+export const mixedDefs = (o: CarObd | undefined): Def[] => { const c = chosen(o), all = defsFor(o); return all.filter((d) => c.includes(d) || (d.tx === '0' && ['rpm', 'carspeed', 'throttle', 'load', 'coolant', 'iat', 'map'].includes(d.id) && c.some((x) => TWINS.some((t) => t.id === x.id)))); };
+/** Two of the maker's values (service 22) in one question, where the computer takes that. ok: questions it has answered. */
+export function pairUp(polls: Poll[], duo: ReadonlySet<string>, ok: ReadonlySet<string>): Poll[] {
+  const out: Poll[] = [], open = new Map<string, Poll>();
+  for (const p of polls) {
+    if (!duo.has(p.tx) || p.req.length !== 6 || !p.req.startsWith('22') || !ok.has(`${p.tx}/${p.req}`)) { out.push(p); continue; }
+    const key = `${p.tx}/${p.ms}`, first = open.get(key);
+    if (first) { first.req += p.req.slice(2); open.delete(key); } else { const q = { ...p }; out.push(q); open.set(key, q); }
+  }
+  return out;
+}
+/** The single questions in one: 2242054807 -> 224205, 224807. */
+export const singles = (req: string) => (/^22(.{4})(.{4})$/.test(req) ? ['22' + req.slice(2, 6), '22' + req.slice(6)] : [req]);
 export interface Profile { id: string; name: string; note: string; defs: Def[] }
 export const PROFILES: Profile[] = [
   { id: '', name: 'Any car', note: 'Standard OBD2 values', defs: [] },
@@ -237,6 +262,20 @@ export function decode(req: string, b: number[], defs: readonly Def[]): { def: D
       const mine = defs.find((x) => x.id === d.id);
       if (mine && Number.isFinite(v)) out.push({ def: mine, v });
       i += 1 + d.len!;
+    }
+    return out;
+  }
+  const two = singles(req);
+  if (two.length === 2) {
+    // 62, first number, its bytes, second number, its bytes. Nobody says how long the first one's are: look for the second number.
+    const [x, y] = [parseInt(req.slice(6, 8), 16), parseInt(req.slice(8), 16)];
+    if (b[1] !== parseInt(req.slice(2, 4), 16) || b[2] !== parseInt(req.slice(4, 6), 16)) return out;
+    const a = defs.filter((d) => d.req === two[0]);
+    for (let i = 4; i + 2 < b.length; i++) {
+      if (b[i] !== x || b[i + 1] !== y) continue;
+      const own = b.slice(3, i);
+      if (!a.every((d) => d.least === undefined || own.length >= d.least)) continue;
+      return [...decode(two[0], b.slice(0, i), defs), ...decode(two[1], [0x62, x, y, ...b.slice(i + 2)], defs)];
     }
     return out;
   }
