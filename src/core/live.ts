@@ -9,9 +9,9 @@ export const BASE: Def[] = [
 ];
 export const WORKED: Def[] = [d('gear', 'Gear', '', 0, 'Worked out'), d('boost', 'Boost', 'kPa', 0, 'Worked out'), d('afr', 'Air to fuel (petrol)', ':1', 1, 'Worked out'), d('slipr', 'Rear wheel slip', '%', 1, 'Worked out')];
 /** Gauges to begin with, best first; those the car doesn't have are left out. */
-export const DASH = ['throttle', 'boost', 'map', 'p987.brake', 'f30.brake', 'glon', 'glat', 'power', 'oil', 'p987.oil', 'p987.oilp', 'f30.oil', 'f30.oilp', 'f30.atf', 'coolant', 'iat', 'afr', 'ign', 'volts', 'alt', 'sats'];
+export const DASH = ['prime.hvkw', 'prime.mgtq', 'prime.soc', 'throttle', 'boost', 'map', 'p987.brake', 'f30.brake', 'glon', 'glat', 'power', 'oil', 'p987.oil', 'p987.oilp', 'f30.oil', 'f30.oilp', 'f30.atf', 'coolant', 'iat', 'afr', 'ign', 'volts', 'alt', 'sats'];
 /** Charts to begin with. */
-export const VIEWS = { drag: ['speed', 'glon', 'rpm', 'throttle', 'power'], lap: ['speed', 'glat', 'throttle', 'p987.brake', 'f30.brake', 'rpm'], drive: ['speed', 'rpm', 'throttle', 'coolant', 'alt'], replay: ['speed', 'rpm', 'throttle', 'boost', 'p987.brake', 'f30.brake'], live: ['speed', 'rpm', 'p987.rpm'] };
+export const VIEWS = { drag: ['speed', 'glon', 'rpm', 'throttle', 'power', 'prime.hvkw'], lap: ['speed', 'glat', 'throttle', 'p987.brake', 'f30.brake', 'rpm'], drive: ['speed', 'rpm', 'throttle', 'coolant', 'alt', 'prime.hvkw', 'prime.soc'], replay: ['speed', 'rpm', 'throttle', 'boost', 'p987.brake', 'f30.brake'], live: ['speed', 'rpm', 'p987.rpm'] };
 
 /** Outside these a value turns red and is spoken once. In the unit of the value; `rpm`: only above this engine speed. */
 export const ALARMS: Record<string, { lo?: number; hi?: number; rpm?: number; say: string }> = {

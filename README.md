@@ -155,6 +155,7 @@ board with the time they were asked, on the same clock as GPS and motion. `src/c
 `src/core/channels.ts` everything worked out from them. The Porsche formulas come from PIWIS-9x7-decode.
 The BMW ones come from the DBCs of CSS Electronics, converted from [OBDb/BMW-3-Series](https://github.com/OBDb/BMW-3-Series) and [OBDb/BMW-Z4](https://github.com/OBDb/BMW-Z4)
 ([CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)); a selection, rewritten as code. They need OBD firmware 1.1, which knows BMW's addressing. With 1.2 several computers are asked at the same time, and the app tries out how many values in one question bring the most per second.
+The Toyota Prius Prime ones (2017 to 2022) come from CSS Electronics' DBCs too, converted from [OBDb/Toyota-Prius-Prime](https://github.com/OBDb/Toyota-Prius-Prime) (CC BY-SA 4.0); checked against that project's recorded answers of a 2020 car, not yet tried in a car. Tyres need OBD firmware 1.1.
 `src/core/mapache.ts` translates the lines of the older firmware.
 
 ## Updating the boards

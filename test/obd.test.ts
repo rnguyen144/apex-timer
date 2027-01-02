@@ -209,3 +209,23 @@ test('BMW Z4: its own formulas where they differ from the 3 Series', () => {
   near(v('oil', '62440803AC', defsOwn('f30')), 94, 1e-6); assert.ok(plan(o).every((p) => p.req.length <= 12 && p.tx.length === 5));
 });
 const defsOwn = (profile: string) => ownDefs({ profile, chans: ['oil', 'rpm', 'ambient', 'throttle', 'f30.steer'] });
+
+test('Toyota Prius Prime: answers recorded from a 2020 car (OBDb, CC BY-SA 4.0)', () => {
+  const P = PROFILES.find((p) => p.id === 'prime')!.defs, v = (req: string, hex: string, id: string) => val(req, hex, 'prime.' + id, P);
+  const hv = '62 1F9A 0E00 4F80 02BA 000000';
+  near(v('221F9A', hv, 'hvv'), 318, 1e-9); near(v('221F9A', hv, 'hva'), 69.8, 1e-9); near(v('221F9A', hv, 'hvkw'), 22196, 1);
+  near(v('221F5B', '621F5B3D', 'soc'), 23.92, 0.01);                                    // this one from a 2017 car
+  const mg = '62 10A1 8BC4 81BF 0200 81B1'; assert.equal(v('2210A1', mg, 'mgrpm'), 3012); near(v('2210A1', mg, 'mgtq'), 54.125, 1e-9);
+  const w = '62 1075 81D0 8201 8206 81C9'; near(v('221075', w, 'wfr') * 3.6, 4.64, 1e-6); near(v('221075', w, 'wfl') * 3.6, 5.13, 1e-6); near(v('221075', w, 'wrr') * 3.6, 5.18, 1e-6); near(v('221075', w, 'wrl') * 3.6, 4.57, 1e-6);
+  near(v('2147', '6147 00FE 80 8037 000000', 'steer'), 5.5, 1e-6); near(v('2147', '6147 00FE 80 8037 000000', 'alon'), -0.04, 1e-9); assert.equal(v('2147', '6147 00FE 80 8037 000000', 'yaw'), 0);
+  assert.ok(Number.isNaN(v('2130', '6130 0000 0000 00', 'tp0'))); near(v('2130', '6130 00BA C0BA 00', 'tp1'), 2.7069, 1e-3); assert.equal(v('2116', '6116 003C 3E3E 00', 'tt1'), 20);
+  assert.equal(new Set(P.map((d) => d.id)).size, P.length);
+});
+test('Toyota Prius Prime: standard questions to everyone, its own to each computer', () => {
+  const o = { profile: 'prime', std: broadcast('500/11'), pids: ['0C', '0D', '11', '05'] }, defs = chosen(o), polls = plan(defs, o), text = toCar(pollText(polls), o.std);
+  assert.ok(text.length < 1400 && polls.length <= 40); assert.match(text, /(^|;)7DF,7E8,01/); assert.doesNotMatch(text, /(^|;)0,0,/); assert.match(text, /;7D2,7DA,221F9A,0/); assert.match(text, /;7B0,7B8,2147,0/); assert.match(text, /;7502A,7582A,2130,2000/);
+  assert.equal(polls.filter((p) => p.req === '221F9A').length, 1);
+  const c = new CarData(); c.setDefs(defs, polls);
+  c.line('O,1000000,7502A,2130,613000BAC0BA00,120', (us) => us / 1e6); c.line('O,1100000,7D2,221F9A,621F9A0E004F8002BA000000,120', (us) => us / 1e6);
+  near(c.get('prime.tp3'), 2.7069, 1e-3); near(c.get('prime.hvkw'), 22196, 1); assert.ok(Number.isNaN(c.get('prime.tp0')));
+});

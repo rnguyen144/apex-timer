@@ -153,6 +153,53 @@ const Z4: Def[] = [
     bm(DSC, 'DC' + (0x98 + i).toString(16).toUpperCase(), 'tt' + i, `Tyre temperature ${w}`, '°C', 0, 'Tyres', 'slow', 7, 1, 5 / 9, -160 / 9),
   ].map((d): Def => ({ ...d, dec: (b) => (b[5] * 256 + b[6] >= 6300 ? NaN : d.dec(b)) }))),
 ];
+// ---- Toyota Prius Prime (2017 to 2022), from CSS Electronics' DBCs "Toyota Prius Prime" (UDS, and UDS extended addressing for the tyres), converted from
+// https://github.com/OBDb/Toyota-Prius-Prime (CC BY-SA 4.0). Only what a car of that generation has answered: a 2020 one all of it, and its recorded answers
+// are in the tests. Of the 2017 car's questions on record only 1F5B is among these. The names 1Fxx are the standard values xx, asked of the hybrid computer.
+// Left out: cell voltages (195 bytes an answer), switches and lamps, air conditioning, and regeneration by 1069, whose unit the file gives as kW for a torque.
+const pp = (ecu: string, req: string, id: string, label: string, unit: string, digits: number, group: string, rate: Rate, at: number, n: number, k: number, o = 0, signed = false): Def =>
+  ({ id: 'prime.' + id, label, unit, digits, group, rate, tx: ecu, rx: (parseInt(ecu.slice(0, 3), 16) + 8).toString(16).toUpperCase() + ecu.slice(3), req, least: at + n, dec: (b) => {
+    if (b.length < at + n) return NaN;
+    let v = 0;
+    for (let i = 0; i < n; i++) v = v * 256 + b[at + i];
+    if (signed && v >= 2 ** (8 * n - 1)) v -= 2 ** (8 * n);
+    return v * k + o;
+  } });
+const HV = '7D2', ABS = '7B0', ENG = '700', TYRES = '7502A', hvV = pp(HV, '221F9A', 'hvv', 'Hybrid battery voltage', 'V', 0, 'Hybrid', 'fast', 2, 2, 1 / 64), hvA = pp(HV, '221F9A', 'hva', 'Hybrid battery current', 'A', 0, 'Hybrid', 'fast', 4, 2, 0.1, 0, true);
+const PRIME: Def[] = [
+  // both positive when the battery gives, negative when it is charged
+  { ...hvA, id: 'prime.hvkw', label: 'Hybrid battery power', unit: 'W', dec: (b) => hvV.dec(b) * hvA.dec(b) },
+  hvV, hvA,
+  pp(HV, '221F5B', 'soc', 'Hybrid battery charge', '%', 1, 'Hybrid', 'slow', 0, 1, 1 / 2.55),
+  pp(HV, '2210A1', 'mgrpm', 'Drive motor speed', 'rpm', 0, 'Hybrid', 'fast', 0, 2, 1, -32768),
+  pp(HV, '2210A1', 'mgtq', 'Drive motor torque', 'Nm', 0, 'Hybrid', 'fast', 6, 2, 1 / 8, -4096),
+  pp(HV, '221F49', 'pedal', 'Accelerator pedal (hybrid computer)', '%', 0, 'Engine', 'fast', 0, 1, 1 / 2.55),
+  pp(HV, '2210B0', 'vl', 'Voltage before the boost converter', 'V', 0, 'Hybrid', 'mid', 0, 2, 0.5),
+  pp(HV, '2210B0', 'vh', 'Voltage after the boost converter', 'V', 0, 'Hybrid', 'mid', 2, 2, 0.5),
+  pp(ABS, '2148', 'regenset', 'Regenerative braking asked for', 'Nm', 0, 'Hybrid', 'mid', 0, 2, 1),
+  pp(ABS, '2148', 'regen', 'Regenerative braking', 'Nm', 0, 'Hybrid', 'mid', 2, 2, 1),
+  pp(HV, '22106E', 'acpower', 'Air conditioning power', 'W', 0, 'Hybrid', 'slow', 0, 1, 50),
+  pp(HV, '2215F7', 'auxa', '12 V battery current', 'A', 1, 'Other', 'slow', 0, 2, 0.0038147, -125),
+  ...(['fr', 'fl', 'rr', 'rl'] as const).map((w, i) => pp(HV, '221075', 'w' + w, `Wheel speed ${['front right', 'front left', 'rear right', 'rear left'][i]}`, 'm/s', 1, 'Chassis', 'mid', i * 2, 2, KMH, -32768 * KMH)),
+  pp(ABS, '2147', 'steer', 'Steering angle', '°', 0, 'Chassis', 'fast', 3, 2, 0.1, -3276.8),
+  pp(ABS, '2147', 'yaw', 'Yaw rate', '°/s', 0, 'Chassis', 'fast', 2, 1, 1, -128),
+  pp(ABS, '2147', 'alat', 'Side acceleration (stability control)', 'g', 2, 'Chassis', 'fast', 0, 1, 0.02, 0, true),
+  pp(ABS, '2147', 'alon', 'Acceleration (stability control)', 'g', 2, 'Chassis', 'fast', 1, 1, 0.02, 0, true),
+  pp(HV, '2210A5', 'tinvm', 'Inverter, drive motor side', '°C', 0, 'Temperatures', 'slow', 0, 1, 1, -40),
+  pp(HV, '2210A4', 'tinvg', 'Inverter, generator side', '°C', 0, 'Temperatures', 'slow', 0, 1, 1, -40),
+  pp(HV, '2210A7', 'tconv', 'Boost converter', '°C', 0, 'Temperatures', 'slow', 0, 1, 1, -40),
+  pp(HV, '2210B2', 'tcool', 'Inverter coolant', '°C', 0, 'Temperatures', 'slow', 0, 1, 1, -40),
+  pp(HV, '221040', 'atf', 'Transaxle oil', '°C', 0, 'Temperatures', 'slow', 2, 1, 1, -40),
+  pp(HV, '221829', 'tbatmax', 'Hybrid battery, warmest', '°C', 0, 'Temperatures', 'slow', 0, 1, 1, -50),
+  pp(HV, '22182A', 'tbatmin', 'Hybrid battery, coolest', '°C', 0, 'Temperatures', 'slow', 0, 1, 1, -50),
+  pp(ENG, '22105C', 'knock', 'Knock feedback', '', 2, 'Engine', 'mid', 2, 2, 1 / 32, -1024),
+  pp(ENG, '221043', 'pump', 'Electric water pump', 'rpm', 0, 'Engine', 'slow', 1, 1, 25),
+  pp(ENG, '221046', 'fan', 'Cooling fan', '%', 0, 'Engine', 'slow', 0, 1, 0.5),
+  // 0: nothing heard from that wheel yet
+  ...(['front left', 'front right', 'rear left', 'rear right'] as const).flatMap((w, i) => [
+    pp(TYRES, '2130', 'tp' + i, `Tyre pressure ${w}`, 'bar', 2, 'Tyres', 'slow', i, 1, 1 / 58, -0.5), pp(TYRES, '2116', 'tt' + i, `Tyre temperature ${w}`, '°C', 0, 'Tyres', 'slow', i, 1, 1, -40),
+  ].map((d): Def => ({ ...d, dec: (b) => (b[i] === 0 || b[i] === 255 ? NaN : d.dec(b)) }))),
+];
 /** Standard values as BMW's own questions bring them, by the same id, so that gauges, charts and alarms don't care where a value comes from. */
 type Twin = [string, string, number, number, number, '' | 's', Rate, string?];
 const twins = (list: Twin[]): Def[] => list.map(([id, did, n, k, o, kind, rate, ecu]) => { const d = STD.find((x) => x.id === id)!; return { ...bm(ecu ?? DME, did, id, d.label, d.unit, d.digits, d.group, rate, 0, n, k, o, kind), id }; });
@@ -194,6 +241,7 @@ export const PROFILES: Profile[] = [
   { id: 'p987', name: 'Porsche 987', note: 'Boxster and Cayman 2005 to 2008: adds wheel speeds, steering, brake pressure, yaw, oil pressure, knock and more', defs: P987 },
   { id: 'f30', name: 'BMW 3 Series F30, F31, F34', note: 'Petrol, 2012 to 2018. Needs the Apex firmware 1.1 on the OBD board. Boost, torque, brakes, oil, tyres', defs: BMW },
   { id: 'z4', name: 'BMW Z4 (G29)', note: 'From 2019. Needs the Apex firmware 1.1 on the OBD board. Like the 3 Series, and steering angle and ethanol content', defs: Z4 },
+  { id: 'prime', name: 'Toyota Prius Prime', note: '2017 to 2022. Hybrid battery, drive motor, wheel speeds, steering, temperatures; tyres need firmware 1.1 on the OBD board', defs: PRIME },
 ];
 
 /** A value the user typed in: numbers at a place in the answer, times scale plus offset. */
@@ -231,8 +279,9 @@ export function defsFor(o: CarObd | undefined): Def[] {
 const USUAL = ['rpm', 'carspeed', 'throttle', 'pedal', 'map', 'ign', 'maf', 'load', 'lam1', 'lam1b', 'stft1', 'ltft1', 'coolant', 'oil', 'iat', 'baro', 'volts', 'fuel', 'rail', 'fuelrate', 'tqact', 'tqref'];
 const USUAL987 = ['wfl', 'wfr', 'wrl', 'wrr', 'yaw', 'brake', 'steer', 'ign', 'oil', 'oilp', 'coolant', 'maf', 'cam1'].map((x) => 'p987.' + x);
 const USUALF30 = ['boost', 'boostset', 'torque', 'wfl', 'wfr', 'wrl', 'wrr', 'brake', 'steer', 'ign1', 'oilp', 'oil', 'atf', 'tp0', 'tp1', 'tp2', 'tp3'].map((x) => 'f30.' + x);
+const USUALPRIME = ['hvkw', 'hvv', 'hva', 'soc', 'mgrpm', 'mgtq', 'pedal', 'regen', 'wfl', 'wfr', 'wrl', 'wrr', 'steer', 'tinvm', 'atf', 'tbatmax', 'tp0', 'tp1', 'tp2', 'tp3'].map((x) => 'prime.' + x);
 export function chosen(o: CarObd | undefined): Def[] {
-  const all = defsFor(o), want = o?.chans ?? [...USUAL, ...USUAL987, ...USUALF30, ...(o?.custom ?? []).map((c) => c.id)];
+  const all = defsFor(o), want = o?.chans ?? [...USUAL, ...USUAL987, ...USUALF30, ...USUALPRIME, ...(o?.custom ?? []).map((c) => c.id)];
   return all.filter((d) => want.includes(d.id));
 }
 
@@ -357,7 +406,7 @@ const DTC: Record<string, string> = {
 export const dtcText = (c: string) => DTC[c] ?? (/^P[13]/.test(c) ? 'Maker\'s own code: look it up for your car' : /^P/.test(c) ? 'Standard engine or gearbox code' : c[0] === 'C' ? 'Chassis' : c[0] === 'B' ? 'Body' : 'Network');
 
 /** The same value under the name each kind of car gives it. */
-export const own = (x: string) => ['p987.' + x, 'f30.' + x];
+export const own = (x: string) => ['p987.' + x, 'f30.' + x, 'prime.' + x];
 
 // ---- units for display. Values are kept in the unit of their definition.
 export interface Shown { unit: string; k: number; o: number; digits: number }
