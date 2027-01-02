@@ -14,7 +14,7 @@ Expo SDK 58, React Native, TypeScript. Runs in the free **Expo Go** app.
    On a fresh PC run `npm install` here first.
 3. No board needed to try it: **Try a simulated drive** (race track) or **Simulated drag strip**, both with engine data.
 
-`dev.cmd` needs the PC. The app is also published on Expo (project `@boomersenpai/apex-timer`), so it opens without it:
+`dev.cmd` needs the PC. The app is also published on Expo (project `@mapachee/apex-timer`), so it opens without it:
 sign in to Expo Go with that account and pick Apex. Open it once with internet before you go to the track.
 
 After a change, run `publish.cmd`. On another PC, log in once first: `npx eas-cli@latest login`. It first builds the boards' firmware to put it into the app, so it needs PlatformIO and the folders XIAO-C6-Apex and XIAO-C6-Apex-OBD beside this one.

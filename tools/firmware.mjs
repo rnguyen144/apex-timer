@@ -13,15 +13,17 @@ const build = (dir) => new Promise((done, fail) => {
 });
 try {
   fs.mkdirSync(out, { recursive: true });
-  const list = await Promise.all(Object.entries(BOARDS).map(async ([kind, [name, version]]) => {
+  const list = [];
+  // one at a time: both builds write to the same file in PlatformIO's packages
+  for (const [kind, [name, version]] of Object.entries(BOARDS)) {
     const dir = path.join(app, '..', name);
     if (!fs.existsSync(dir)) throw new Error(`${dir} is missing: clone https://github.com/rnguyen144/${name} beside this folder`);
     await build(dir);
     const bin = fs.readFileSync(path.join(dir, '.pio/build/xiao_c6/firmware.bin')), fw = version.exec(fs.readFileSync(path.join(dir, 'src/config.h'), 'utf8'))?.[1];
     if (!fw || !bin.includes(fw)) throw new Error(`${name}: the built file is not version ${fw}`);
     fs.writeFileSync(path.join(out, `${kind}.bin`), bin);
-    return `  ${kind}: { fw: '${fw}', size: ${bin.length}, md5: '${createHash('md5').update(bin).digest('hex')}' },`;
-  }));
+    list.push(`  ${kind}: { fw: '${fw}', size: ${bin.length}, md5: '${createHash('md5').update(bin).digest('hex')}' },`);
+  }
   fs.writeFileSync(path.join(app, 'src/core/bundled.ts'), `// Written by tools/firmware.mjs: the firmware inside this app. Don't edit by hand.\nexport const BUNDLED = {\n${list.join('\n')}\n};\n`);
   console.log(list.join('\n'));
 } catch (e) { console.error(String(e?.message ?? e)); process.exit(1); }
